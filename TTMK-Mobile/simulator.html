@@ -218,6 +218,13 @@
       </div>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <a href="./TTMK-Mobile-Driver.apk" download="TTMK-Mobile-Driver.apk" class="sim-btn"
+         style="background:linear-gradient(135deg,#16a34a,#15803d); border-color:#4ade80; text-decoration:none; box-shadow:0 4px 14px rgba(22,163,74,0.4);">
+        <i class="fa-brands fa-android" style="font-size:16px;"></i> Download App สำหรับ Android (.APK)
+      </a>
+      <button class="sim-btn" style="border-color:#4ade80; color:#86efac;" onclick="openAndroidApkInstallModal()">
+        <i class="fa-solid fa-qrcode"></i> QR ติดตั้งลงมือถือ
+      </button>
       <button class="sim-btn success" onclick="runAutomatedSmokeSuite()">
         <i class="fa-solid fa-play"></i> รันทดสอบอัตโนมัติครบทุกโมดูล (Auto QA)
       </button>
@@ -250,6 +257,17 @@
           <button class="phone-nav-key" onclick="pressPhoneHome()" title="กลับแท็บหน้าหลัก"><i class="fa-regular fa-circle"></i></button>
           <button class="phone-nav-key" onclick="pressPhoneBack()" title="ปุ่มย้อนกลับ Android"><i class="fa-solid fa-caret-left" style="font-size:18px;"></i></button>
         </div>
+      </div>
+
+      <!-- Direct Android APK Download & QR Bar Below Phone Frame -->
+      <div style="width:384px; display:grid; grid-template-columns:1fr auto; gap:8px;">
+        <a href="./TTMK-Mobile-Driver.apk" download="TTMK-Mobile-Driver.apk" class="sim-btn"
+           style="background:linear-gradient(135deg,#16a34a,#059669); border-color:#4ade80; text-decoration:none; padding:11px 14px; font-size:13.5px; box-shadow:0 6px 18px rgba(22,163,74,0.35);">
+          <i class="fa-brands fa-android" style="font-size:18px;"></i> ดาวน์โหลดติดตั้ง Android (.APK)
+        </a>
+        <button class="sim-btn primary" onclick="openAndroidApkInstallModal()" style="padding:11px 14px;" title="สแกน QR หรือคัดลอกลิงก์ส่งให้คนขับติดตั้ง">
+          <i class="fa-solid fa-qrcode"></i> QR มือถือ
+        </button>
       </div>
     </div>
 
@@ -382,6 +400,48 @@
         <div id="simLogStream" class="log-stream"></div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- Android APK Download, QR Code & Install Guide Modal -->
+  <div id="apkInstallGuideModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(2,6,23,0.82); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:16px;">
+    <div style="max-width:460px; width:100%; background:#0f172a; border:2px solid #22c55e; border-radius:20px; padding:22px; color:#f8fafc; box-shadow:0 25px 60px rgba(0,0,0,0.75);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div style="width:42px; height:42px; border-radius:12px; background:#16a34a; display:flex; align-items:center; justify-content:center; font-size:22px;">
+            <i class="fa-brands fa-android"></i>
+          </div>
+          <div>
+            <div style="font-weight:800; font-size:15.5px;">ติดตั้งแอป TTMK Mobile สำหรับ Android</div>
+            <div id="apkModalVerText" style="font-size:12px; color:#4ade80; font-weight:700;">แพ็กเกจ com.ttmk.driver.mobile • เวอร์ชันล่าสุด v2.4.0</div>
+          </div>
+        </div>
+        <button onclick="closeAndroidApkInstallModal()" style="background:#1e293b; border:none; color:#cbd5e1; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:16px;">&times;</button>
+      </div>
+
+      <div style="background:#ffffff; border-radius:14px; padding:14px; text-align:center; margin-bottom:14px;">
+        <img id="apkQrCodeImg" src="" alt="QR ดาวน์โหลด Android APK" style="width:180px; height:180px; display:block; margin:0 auto;">
+        <div style="color:#0f172a; font-size:12px; font-weight:800; margin-top:6px;">ใช้กล้องมือถือ Android สแกนเพื่อดาวน์โหลดไฟล์ .APK ทันที</div>
+      </div>
+
+      <div style="display:grid; gap:8px; margin-bottom:14px;">
+        <a id="apkDirectModalLink" href="./TTMK-Mobile-Driver.apk" download="TTMK-Mobile-Driver.apk" class="sim-btn"
+           style="background:#16a34a; border-color:#4ade80; text-decoration:none; padding:12px; font-size:14px;">
+          <i class="fa-solid fa-download"></i> กดดาวน์โหลดไฟล์ TTMK-Mobile-Driver.apk ลงเครื่องนี้
+        </a>
+        <button class="sim-btn primary" onclick="copyAndroidApkShareLink()" style="padding:10px;">
+          <i class="fa-solid fa-copy"></i> คัดลอกลิงก์ติดตั้งส่งเข้า LINE ให้คนขับ
+        </button>
+      </div>
+
+      <div style="background:#1e293b; border-radius:12px; padding:12px; font-size:12px; color:#cbd5e1; line-height:1.55;">
+        <strong style="color:#38bdf8;">ขั้นตอนติดตั้งบนสมาร์ทโฟน Android (ทุกรุ่น):</strong>
+        <ol style="margin:6px 0 0 0; padding-left:18px;">
+          <li>ดาวน์โหลดไฟล์ <code>TTMK-Mobile-Driver.apk</code> แล้วแตะเปิดไฟล์</li>
+          <li>หากระบบถามสิทธิ์ความปลอดภัย ให้กด <strong>"อนุญาตให้ติดตั้งจากแหล่งนี้"</strong> แล้วกด <strong>ติดตั้ง (Install)</strong></li>
+          <li>เปิดแอป <strong>TTMK Mobile</strong> ล็อกอินด้วยเบอร์โทรศัพท์ (มี 0 นำหน้า) คู่กับรหัส PIN 4 หลัก</li>
+        </ol>
+      </div>
     </div>
   </div>
 
@@ -808,6 +868,34 @@
           </tr>
         `;
       }).join('');
+    }
+
+    function getPublicApkDownloadUrl() {
+      // If running on localhost, prefer the public GitHub Pages URL for QR scanning from external phones!
+      if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        return 'https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk';
+      }
+      return window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '') + '/TTMK-Mobile-Driver.apk';
+    }
+
+    function openAndroidApkInstallModal() {
+      const latest = getCurrentLatestControlVersion();
+      const pubUrl = getPublicApkDownloadUrl();
+      document.getElementById('apkModalVerText').textContent = `แพ็กเกจ com.ttmk.driver.mobile • เวอร์ชันล่าสุด v${latest}`;
+      document.getElementById('apkQrCodeImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(pubUrl)}`;
+      document.getElementById('apkInstallGuideModal').style.display = 'flex';
+    }
+
+    function closeAndroidApkInstallModal() {
+      document.getElementById('apkInstallGuideModal').style.display = 'none';
+    }
+
+    function copyAndroidApkShareLink() {
+      const pubUrl = getPublicApkDownloadUrl();
+      navigator.clipboard.writeText(pubUrl).then(() => {
+        addLog('pass', `คัดลอกลิงก์ติดตั้ง Android APK แล้ว: ${pubUrl}`);
+        alert('คัดลอกลิงก์ดาวน์โหลด Android APK เรียบร้อยแล้ว!\nนำไปวางส่งให้พนักงานขับรถกดติดตั้งได้เลย:\n' + pubUrl);
+      });
     }
 
     if (simVerBus) {
