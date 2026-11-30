@@ -102,7 +102,9 @@ function initialSetup() {
     "Status",
     "Master_Face_URL",
     "Face_Descriptor_JSON",
-    "Registered_Date"
+    "Registered_Date",
+    "App_PIN",
+    "App_Permissions_JSON"
   ];
   
   ensureColumnsMatch(driverSheet, driverHeaders, "#065F46");
@@ -117,6 +119,118 @@ function initialSetup() {
   initDefaultSystemConfigs(configSheet);
   
   return "Setup & Column Migration Completed Successfully";
+}
+
+/**
+ * แปลงเบอร์โทรศัพท์ทุกรูปแบบให้เป็นรหัสข้อความ 10 หลักมาตรฐาน (เช่น 0614632533)
+ * รองรับ: 614632533 (9 หลักที่ถูกตัด 0), 091-2755269, +66819903659, 0066819903659
+ */
+function formatStandardThaiPhoneText(rawPhone) {
+  if (rawPhone === null || rawPhone === undefined) return "";
+  var s = String(rawPhone).trim();
+  if (!s || s === "-") return s;
+  var digits = s.replace(/\D/g, "");
+  if (!digits) return s;
+  if (digits.indexOf("0066") === 0 && digits.length >= 12) {
+    digits = "0" + digits.substring(4);
+  } else if (digits.indexOf("66") === 0 && (digits.length === 11 || digits.length === 10)) {
+    digits = "0" + digits.substring(2);
+  } else if (digits.length === 9 && /^[689]/.test(digits)) {
+    digits = "0" + digits;
+  } else if (digits.length === 8 && /^[23457]/.test(digits)) {
+    digits = "0" + digits;
+  }
+  return digits;
+}
+
+/**
+ * จัดระเบียบเบอร์โทรศัพท์ทั้งในชีต Registered_Drivers และ Alcohol_Logs
+ * - ตั้งค่าคอลัมน์ Phone และ App_PIN เป็น Plain Text (@) ป้องกัน Google Sheet ตัดเลข 0 นำหน้า
+ * - เติม 0 นำหน้าเบอร์ 9 หลัก และตัดขีด (-) ออกให้เป็น 10 หลักเหมือนกันทั้งหมด
+ * - กู้คืนเบอร์โทรที่ว่างใน Registered_Drivers จากประวัติ Alcohol_Logs อัตโนมัติ
+ */
+function normalizeAllPhonesInSheets() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var updatedDrivers = 0;
+  var backfilledDrivers = 0;
+  var updatedLogs = 0;
+  var phoneLookupById = {};
+  var phoneLookupByName = {};
+
+  // 1. จัดรูปแบบชีต Alcohol_Logs และเก็บประวัติเบอร์โทรของ พขร. แต่ละคน
+  var logSheet = ss.getSheetByName(SHEET_LOGS);
+  if (logSheet && logSheet.getLastRow() > 1) {
+    var logColMap = getColumnIndexMap(logSheet);
+    var lPhoneCol = logColMap["Phone"] || 7;
+    var lIdCol = logColMap["Driver_ID"] || 4;
+    var lNameCol = logColMap["Driver_Name"] || 5;
+    var numLogRows = logSheet.getLastRow() - 1;
+
+    logSheet.getRange(2, lPhoneCol, numLogRows, 1).setNumberFormat("@");
+    var logData = logSheet.getRange(2, 1, numLogRows, logSheet.getLastColumn()).getValues();
+    var phoneColValues = [];
+
+    for (var i = 0; i < logData.length; i++) {
+      var origPhone = logData[i][lPhoneCol - 1];
+      var cleanPhone = formatStandardThaiPhoneText(origPhone);
+      var origStr = (origPhone === null || origPhone === undefined) ? "" : String(origPhone).trim();
+      if (cleanPhone && cleanPhone !== "-" && cleanPhone !== origStr) {
+        updatedLogs++;
+      }
+      phoneColValues.push([cleanPhone || origStr]);
+
+      if (cleanPhone && cleanPhone.length >= 9 && cleanPhone !== "-") {
+        var dId = String(logData[i][lIdCol - 1] || "").trim().toUpperCase();
+        var dName = String(logData[i][lNameCol - 1] || "").trim();
+        if (dId && dId !== "-") phoneLookupById[dId] = cleanPhone;
+        if (dName && dName !== "-") phoneLookupByName[dName] = cleanPhone;
+      }
+    }
+    logSheet.getRange(2, lPhoneCol, numLogRows, 1).setValues(phoneColValues);
+  }
+
+  // 2. จัดรูปแบบชีต Registered_Drivers และเติมเบอร์ที่ว่างจาก Alcohol_Logs
+  var driverSheet = ss.getSheetByName(SHEET_DRIVERS);
+  if (driverSheet && driverSheet.getLastRow() > 1) {
+    var dColMap = getColumnIndexMap(driverSheet);
+    var dPhoneCol = dColMap["Phone"] || 4;
+    var dPinCol = dColMap["App_PIN"] || 11;
+    var dIdCol = dColMap["Driver_ID"] || 1;
+    var dNameCol = dColMap["Driver_Name"] || 2;
+    var numDriverRows = driverSheet.getLastRow() - 1;
+
+    driverSheet.getRange(2, dPhoneCol, numDriverRows, 1).setNumberFormat("@");
+    if (dPinCol <= driverSheet.getLastColumn()) {
+      driverSheet.getRange(2, dPinCol, numDriverRows, 1).setNumberFormat("@");
+    }
+
+    var dData = driverSheet.getRange(2, 1, numDriverRows, driverSheet.getLastColumn()).getValues();
+    var dPhoneOut = [];
+
+    for (var j = 0; j < dData.length; j++) {
+      var rawP = dData[j][dPhoneCol - 1];
+      var rawPStr = (rawP === null || rawP === undefined) ? "" : String(rawP).trim();
+      var normP = formatStandardThaiPhoneText(rawP);
+
+      if (!normP || normP === "-") {
+        var rowDId = String(dData[j][dIdCol - 1] || "").trim().toUpperCase();
+        var rowDName = String(dData[j][dNameCol - 1] || "").trim();
+        var recovered = phoneLookupById[rowDId] || phoneLookupByName[rowDName] || "";
+        if (recovered) {
+          normP = recovered;
+          backfilledDrivers++;
+        }
+      }
+
+      if (normP && normP !== rawPStr) {
+        updatedDrivers++;
+      }
+      dPhoneOut.push([normP || rawPStr]);
+    }
+    driverSheet.getRange(2, dPhoneCol, numDriverRows, 1).setValues(dPhoneOut);
+  }
+
+  return "จัดรูปแบบเบอร์โทรเป็นข้อความ 10 หลักสำเร็จ (Registered_Drivers อัปเดต " + updatedDrivers + " แถว / กู้คืนเบอร์ว่าง " + backfilledDrivers + " แถว, Alcohol_Logs อัปเดต " + updatedLogs + " แถว)";
 }
 
 /**
@@ -438,6 +552,15 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
+  // จัดระเบียบเบอร์โทรศัพท์ทั้งหมดในชีต Registered_Drivers และ Alcohol_Logs ให้เป็นข้อความ 10 หลัก (ไม่ตัด 0 นำหน้า)
+  if (action === "normalizeAllSheetPhones") {
+    var normRes = normalizeAllPhonesInSheets();
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      message: normRes
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
     system: "ระบบตรวจวัดแอลกอฮอล์และความพร้อมพนักงาน หจก. ทั่วไทยขนส่งมงคล",
@@ -567,7 +690,10 @@ function getAllDrivers() {
         vehiclePlate: data[i][(colMap["Vehicle_Plate"] || 5) - 1],
         department: data[i][(colMap["Department"] || 6) - 1],
         hasMasterFace: colMap["Master_Face_URL"] ? !!data[i][colMap["Master_Face_URL"] - 1] : false,
-        status: data[i][(colMap["Status"] || 7) - 1]
+        masterFaceUrl: colMap["Master_Face_URL"] ? data[i][colMap["Master_Face_URL"] - 1] : "",
+        status: data[i][(colMap["Status"] || 7) - 1] || "ACTIVE",
+        appPin: colMap["App_PIN"] ? data[i][colMap["App_PIN"] - 1] : "",
+        appPermissionsJson: colMap["App_Permissions_JSON"] ? data[i][colMap["App_Permissions_JSON"] - 1] : ""
       });
     }
     return list;
@@ -711,7 +837,7 @@ function doPost(e) {
       }
       var regName = payload.driverName || "ไม่ระบุชื่อ";
       var regEmail = (payload.email || "").trim().toLowerCase();
-      var regPhone = payload.phone || "-";
+      var regPhone = formatStandardThaiPhoneText(payload.phone || "-");
       var regPlate = payload.vehiclePlate || "-";
       var regDept = payload.department || "แผนกขนส่ง";
       var descriptorJson = payload.faceDescriptorJson || "";
@@ -737,47 +863,61 @@ function doPost(e) {
       var descCol = colMap["Face_Descriptor_JSON"] || 9;
       var regDateCol = colMap["Registered_Date"] || 10;
       
-      // ตรวจสอบว่ามีอีเมลนี้อยู่แล้วหรือไม่
+      // ตรวจสอบว่ามีรหัส พขร. หรืออีเมลนี้อยู่แล้วหรือไม่ (รองรับการแก้ไขจากหน้า ERP Control Center)
       var emailColIdx = emailCol - 1;
+      var idColIdxMatch = (colMap["Driver_ID"] || 1) - 1;
+      var pinCol = colMap["App_PIN"] || 11;
+      var permCol = colMap["App_Permissions_JSON"] || 12;
+      var regStatus = (payload.status || "ACTIVE").toString().trim().toUpperCase();
+      var regAppPin = (payload.appPin || payload.pin || "").toString().trim();
+      var regPermsJson = (payload.appPermissionsJson || "").toString().trim();
+
       var driverData = driverSheet.getDataRange().getValues();
+      var nameColIdxMatch = nameCol - 1;
+      var phoneColIdxMatch = phoneCol - 1;
       var targetRow = -1;
+      var fallbackIdRow = -1;
       for (var k = 1; k < driverData.length; k++) {
-        if ((driverData[k][emailColIdx] || "").toString().trim().toLowerCase() === regEmail) {
-          targetRow = k + 1; // 1-based row index
+        var rowIdUpper = (driverData[k][idColIdxMatch] || "").toString().trim().toUpperCase();
+        var rowEmLower = (driverData[k][emailColIdx] || "").toString().trim().toLowerCase();
+        var rowNameTrim = (driverData[k][nameColIdxMatch] || "").toString().trim();
+        var rowPhoneNorm = formatStandardThaiPhoneText(driverData[k][phoneColIdxMatch] || "");
+        // กรณีมี Driver_ID ซ้ำกัน (เช่น DRV-021 2 คน) ให้จับคู่จาก Email หรือ ชื่อ หรือ เบอร์โทร ตรงกันก่อน
+        if (regEmail && rowEmLower === regEmail) {
+          targetRow = k + 1;
           break;
         }
-      }
-      
-      // ป้องกันรหัสพนักงานซ้ำกับผู้อื่นเด็ดขาด
-      if (targetRow === -1) {
-        var idColIdx = (colMap["Driver_ID"] || 1) - 1;
-        var isDuplicateId = false;
-        for (var dIdx = 1; dIdx < driverData.length; dIdx++) {
-          var existId = (driverData[dIdx][idColIdx] || "").toString().trim().toUpperCase();
-          if (existId && existId === regDriverId.toUpperCase()) {
-            isDuplicateId = true;
+        if (regDriverId && rowIdUpper === regDriverId.toUpperCase()) {
+          if ((regName && rowNameTrim === regName.trim()) || (regPhone && regPhone !== "-" && rowPhoneNorm === regPhone)) {
+            targetRow = k + 1;
             break;
           }
+          if (fallbackIdRow === -1) fallbackIdRow = k + 1;
         }
-        if (isDuplicateId || !regDriverId || regDriverId.toUpperCase() === "AUTO" || regDriverId === "-") {
-          regDriverId = getNextDriverIdFromSheet();
-        }
+      }
+      if (targetRow === -1 && fallbackIdRow > 0) {
+        targetRow = fallbackIdRow;
       }
       
       if (targetRow > 0) {
-        // อัปเดตแถวเดิม
+        // อัปเดตแถวเดิม (บังคับ Plain Text @ ที่ช่องเบอร์โทรและ PIN ป้องกัน Google Sheet ตัดเลข 0 นำหน้า)
+        driverSheet.getRange(targetRow, phoneCol).setNumberFormat("@");
+        driverSheet.getRange(targetRow, pinCol).setNumberFormat("@");
         driverSheet.getRange(targetRow, idCol).setValue(regDriverId);
         driverSheet.getRange(targetRow, nameCol).setValue(regName);
+        if (regEmail) driverSheet.getRange(targetRow, emailCol).setValue(regEmail);
         driverSheet.getRange(targetRow, phoneCol).setValue(regPhone);
         driverSheet.getRange(targetRow, plateCol).setValue(regPlate);
         driverSheet.getRange(targetRow, deptCol).setValue(regDept);
-        driverSheet.getRange(targetRow, statusCol).setValue("ACTIVE");
+        driverSheet.getRange(targetRow, statusCol).setValue(regStatus);
         if (masterFaceUrl) driverSheet.getRange(targetRow, masterCol).setValue(masterFaceUrl);
         if (descriptorJson) driverSheet.getRange(targetRow, descCol).setValue(descriptorJson);
         driverSheet.getRange(targetRow, regDateCol).setValue(dateStr);
+        if (regAppPin) driverSheet.getRange(targetRow, pinCol).setValue(regAppPin);
+        if (regPermsJson) driverSheet.getRange(targetRow, permCol).setValue(regPermsJson);
       } else {
         // เพิ่มแถวใหม่
-        var maxCol = Math.max(driverSheet.getLastColumn(), 10);
+        var maxCol = Math.max(driverSheet.getLastColumn(), 12);
         var newRow = [];
         for (var c = 0; c < maxCol; c++) newRow.push("");
         
@@ -787,12 +927,17 @@ function doPost(e) {
         newRow[phoneCol - 1] = regPhone;
         newRow[plateCol - 1] = regPlate;
         newRow[deptCol - 1] = regDept;
-        newRow[statusCol - 1] = "ACTIVE";
+        newRow[statusCol - 1] = regStatus;
         newRow[masterCol - 1] = masterFaceUrl;
         newRow[descCol - 1] = descriptorJson;
         newRow[regDateCol - 1] = dateStr;
+        if (regAppPin) newRow[pinCol - 1] = regAppPin;
+        if (regPermsJson) newRow[permCol - 1] = regPermsJson;
         
         driverSheet.appendRow(newRow);
+        var addedRowIdx = driverSheet.getLastRow();
+        driverSheet.getRange(addedRowIdx, phoneCol).setNumberFormat("@").setValue(regPhone);
+        if (regAppPin) driverSheet.getRange(addedRowIdx, pinCol).setNumberFormat("@").setValue(regAppPin);
       }
       
       return ContentService.createTextOutput(JSON.stringify({
@@ -822,7 +967,7 @@ function doPost(e) {
     var driverId = payload.driverId || "UNKNOWN";
     var driverName = payload.driverName || "ไม่ระบุชื่อ";
     var email = (payload.email || "").trim();
-    var phone = payload.phone || "-";
+    var phone = formatStandardThaiPhoneText(payload.phone || "-");
     var vehiclePlate = payload.vehiclePlate || "-";
     var alcoholVal = parseFloat(payload.alcoholValue || 0).toFixed(2);
     var alcoholStatus = payload.status || (parseFloat(alcoholVal) < 0.01 ? "ผ่าน" : "ไม่ผ่าน");
@@ -952,6 +1097,9 @@ function doPost(e) {
     logSheet.appendRow(logRow);
     
     var lastRow = logSheet.getLastRow();
+    if (logColMap["Phone"]) {
+      logSheet.getRange(lastRow, logColMap["Phone"]).setNumberFormat("@").setValue(phone);
+    }
     if (overallStatus !== "ผ่านพร้อมปฏิบัติงาน") {
       logSheet.getRange(lastRow, 1, 1, logMaxCol).setBackground("#FEE2E2"); // สีแดงอ่อน
     } else {

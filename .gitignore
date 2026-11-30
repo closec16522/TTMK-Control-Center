@@ -5,6 +5,9 @@ MinGit/
 File/
 node_modules/
 **/.git_subrepo/
+TTMK-Mobile/android-apk-src/build/
+*.keystore
+*.idsig
 
 # OS & Editor Files
 .DS_Store

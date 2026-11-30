@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="th" data-font-scale="100">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0284c7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>TTMK Mobile - Driver Edition | หจก. ทั่วไทยขนส่งมงคล</title>
+
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f172a'/%3E%3Ctext x='50' y='64' font-family='sans-serif' font-size='34' font-weight='900' fill='%2338bdf8' text-anchor='middle'%3ETTMK%3C/text%3E%3C/svg%3E">
+
+  <!-- Google Fonts (Non-blocking) & Bundled Local FontAwesome Icons -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700;800&family=Sarabun:wght@400;600;700;800&display=swap" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="./vendor/fa/css/all.min.css">
+
+  <!-- Bundled Offline-Ready Enterprise Libraries (Works 100% with Zero Internet) -->
+  <script src="./vendor/sweetalert2.all.min.js"></script>
+  <script src="./vendor/html2pdf.bundle.min.js"></script>
+  <script src="./vendor/peerjs.min.js"></script>
+
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body data-theme="daylight">
+
+  <div class="mobile-app-shell">
+
+    <!-- ====================================================================
+         1. PERSISTENT TOP ACCESSIBILITY TOOLBAR (Visible on EVERY Screen)
+         ==================================================================== -->
+    <header class="top-a11y-bar" aria-label="แถบเครื่องมือช่วยการมองเห็นและสถานะระบบ">
+      <div class="top-a11y-row">
+        <div class="brand-mini">
+          <div class="brand-logo-badge">TTMK</div>
+          <div>
+            <div style="font-weight:800; font-size:0.95rem; line-height:1.15;">TTMK Mobile</div>
+            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700;">Driver Edition • ทั่วไทยขนส่งมงคล</div>
+          </div>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:0.35rem;">
+          <span id="networkStatusPill" class="badge-pill badge-pass" onclick="flushOfflineQueue(true)" style="cursor:pointer;">
+            <i class="fa-solid fa-circle-check"></i> ออนไลน์
+          </span>
+          <button type="button" class="theme-toggle-btn" onclick="openTroubleshootingWizard()" title="คู่มือแก้ปัญหากล้อง/สแกนหน้า" style="padding:0.3rem 0.55rem;">
+            <i class="fa-solid fa-wrench" style="color:#0284c7;"></i>
+            <span>ช่วยกล้อง</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Theme Switcher (High-Contrast Daylight / Night Shift) + 3-Level Font Scaling -->
+      <div class="a11y-controls-strip">
+        <button type="button" class="theme-toggle-btn" onclick="toggleAppTheme()">
+          <i id="themeBtnIcon" class="fa-solid fa-sun" style="color:#d97706;"></i>
+          <span id="themeBtnLabel">โหมดกลางวันคมชัด</span>
+        </button>
+
+        <div class="font-scale-group" role="group" aria-label="ปรับขนาดตัวอักษร">
+          <button type="button" id="fontScaleBtn_100" class="font-scale-btn active" onclick="setFontScale('100')">ก 100%</button>
+          <button type="button" id="fontScaleBtn_120" class="font-scale-btn" onclick="setFontScale('120')">ก+ 120%</button>
+          <button type="button" id="fontScaleBtn_140" class="font-scale-btn" onclick="setFontScale('140')">ก++ 140%</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ====================================================================
+         2. UNIFIED DRIVER LOGIN SCREEN (Driver ID / Phone + 4-Digit PIN)
+         ==================================================================== -->
+    <section id="auth-screen" style="padding:1.1rem 0.9rem 2.5rem 0.9rem; flex:1;">
+      <div class="ent-card" style="border-top:4px solid var(--brand-primary);">
+        <div style="text-align:center; margin-bottom:1rem;">
+          <div style="width:4rem; height:4rem; border-radius:1.1rem; background:linear-gradient(135deg,#0284c7,#0f172a); color:#38bdf8; font-weight:900; font-size:1.25rem; display:inline-flex; align-items:center; justify-content:center; margin-bottom:0.5rem;">
+            🚛
+          </div>
+          <h1 style="margin:0; font-size:1.25rem; font-weight:800;">เข้าสู่ระบบพนักงานขับรถ</h1>
+          <p style="margin:0.25rem 0 0 0; font-size:0.88rem; color:var(--text-secondary);">
+            หจก. ทั่วไทยขนส่งมงคล (ล็อกอินครั้งเดียว จำสถานะอัตโนมัติ)
+          </p>
+          <div id="authSheetSyncBadge" style="margin-top:0.4rem; font-size:0.76rem; color:var(--brand-primary); font-weight:700;">
+            กำลังเชื่อมฐานข้อมูล Registered_Drivers...
+          </div>
+        </div>
+
+        <form onsubmit="handleDriverLoginSubmit(event)">
+          <div style="margin-bottom:0.85rem;">
+            <label class="ent-label" for="loginIdOrPhoneInput">รหัสพนักงาน / เบอร์โทรศัพท์ (พิมพ์แบบมีขีดหรือไม่มี 0 นำหน้าก็ได้) / อีเมล *</label>
+            <input type="text" id="loginIdOrPhoneInput" class="ent-input"
+                   placeholder="เช่น DRV-001, 061-463-2533 หรือ 614632533"
+                   oninput="previewRecognizedDriverOnInput(this.value)"
+                   autocomplete="username" required>
+            <div id="loginRecognizedHint" class="badge-pill hidden" style="margin-top:0.45rem; font-size:0.8rem;"></div>
+          </div>
+
+          <div style="margin-bottom:1rem;">
+            <label class="ent-label" for="loginPinInput">รหัส PIN 4 หลัก *</label>
+            <input type="password" id="loginPinInput" class="ent-input" inputmode="numeric" maxlength="4" placeholder="•••• (ค่าเริ่มต้น 4 ตัวท้ายเบอร์โทร หรือ 1234)" autocomplete="current-password" required>
+          </div>
+
+          <button type="submit" class="btn-touch btn-primary">
+            <i class="fa-solid fa-right-to-bracket"></i> เข้าใช้งานแอปพลิเคชัน
+          </button>
+        </form>
+      </div>
+
+      <!-- Instant 1-Tap Demo Accounts Card -->
+      <div class="ent-card">
+        <div style="font-weight:800; font-size:0.92rem; margin-bottom:0.5rem;">
+          <i class="fa-solid fa-bolt" style="color:#d97706;"></i> ทดสอบเข้าใช้งานด่วน (คลิกเลือกบัญชี พขร.)
+        </div>
+        <div style="display:grid; gap:0.45rem;">
+          <button type="button" class="btn-touch btn-outline" onclick="fillDemoLogin('DRV-012','2533')" style="justify-content:space-between; font-size:0.88rem;">
+            <span><strong>DRV-012</strong> • วิทวัส สอนพรม (72-8297 EV)</span>
+            <span class="badge-pill badge-pass">PIN 2533</span>
+          </button>
+          <button type="button" class="btn-touch btn-outline" onclick="fillDemoLogin('DRV-001','5963')" style="justify-content:space-between; font-size:0.88rem;">
+            <span><strong>DRV-001</strong> • ทวีศักดิ์ คำปก (70-8899 ดีเซล)</span>
+            <span class="badge-pill badge-pass">PIN 5963</span>
+          </button>
+          <button type="button" class="btn-touch btn-outline" onclick="fillDemoLogin('DRV-003','4148')" style="justify-content:space-between; font-size:0.88rem;">
+            <span><strong>DRV-003</strong> • ดุรงค์ฤทธิ์ ล้ำเลิศ (72-1979 ดีเซล)</span>
+            <span class="badge-pill badge-pass">PIN 4148</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Admin Registration Entry -->
+      <button type="button" class="btn-touch btn-outline" onclick="AdminReg.promptAndOpen()">
+        <i class="fa-solid fa-user-shield" style="color:var(--brand-primary);"></i> โหมดเจ้าหน้าที่ (ลงทะเบียน พขร. ใหม่ & ใบหน้าต้นแบบ)
+      </button>
+    </section>
+
+    <!-- ====================================================================
+         3. AUTHENTICATED ENTERPRISE DRIVER WORKSPACE (4 Bottom Tabs)
+         ==================================================================== -->
+    <main id="authenticated-app" class="hidden" style="flex:1; display:flex; flex-direction:column;">
+      <div class="main-scroll-area">
+
+        <!-- ================================================================
+             TAB 1: หน้าหลักปฏิบัติงาน (HOME & CORE MODULES)
+             ================================================================ -->
+        <section id="tab-view-home">
+          <!-- Offline Queue Auto-Sync Alert -->
+          <div id="offlineQueueBanner" class="ent-card hidden" style="background:var(--status-warn-bg); border-color:var(--status-warn-border);">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+              <div style="font-size:0.88rem; font-weight:700; color:var(--status-warn-text);">
+                <i class="fa-solid fa-cloud-arrow-up"></i> มีรายการค้างใน Offline Queue <span id="offlineQueueCount">0</span> รายการ
+              </div>
+              <button type="button" class="theme-toggle-btn" onclick="flushOfflineQueue(true)">ซิงก์ทันที</button>
+            </div>
+          </div>
+
+          <!-- Driver Active Shift Card -->
+          <div class="ent-card" style="display:flex; align-items:center; gap:0.85rem;">
+            <img id="homeDriverAvatar" src="" alt="Master Face" style="width:4rem; height:4rem; border-radius:0.9rem; object-fit:cover; border:2px solid var(--border-focus); flex-shrink:0;">
+            <div style="flex:1; min-width:0;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:0.35rem; flex-wrap:wrap;">
+                <strong id="homeDriverName" style="font-size:1.08rem;">-</strong>
+                <span id="homeFuelBadge" class="badge-pill badge-pass">⛽ ดีเซล</span>
+              </div>
+              <div id="homeDriverMeta" style="font-size:0.86rem; color:var(--text-secondary); font-weight:600; margin-top:0.15rem;">-</div>
+            </div>
+          </div>
+
+          <!-- Core Module A: Alcohol & BP -->
+          <div class="ent-card" style="border-left:5px solid #0284c7;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.5rem; margin-bottom:0.4rem;">
+              <div>
+                <div style="font-weight:800; font-size:1.05rem;"><i class="fa-solid fa-heart-pulse" style="color:#0284c7;"></i> 1. ตรวจแอลกอฮอล์ & ความดันโลหิต</div>
+                <div style="font-size:0.84rem; color:var(--text-secondary);">สแกนหน้า 1:1 • เป่าแอลกอฮอล์สด AI OCR (0.00 mg%) • วัดความดัน</div>
+              </div>
+              <span id="homeStatusAlc" class="badge-pill badge-warn">รอตรวจ</span>
+            </div>
+            <button type="button" id="btnLaunchAlc" class="btn-touch btn-primary" onclick="tryOpenPermittedModule('alcohol')" style="margin-top:0.5rem;">
+              <i class="fa-solid fa-camera"></i> เริ่มตรวจแอลกอฮอล์และความดัน
+            </button>
+          </div>
+
+          <!-- Core Module B: CheckTruck 6-Wheel + Pre-Departure -->
+          <div class="ent-card" style="border-left:5px solid #16a34a;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.5rem; margin-bottom:0.4rem;">
+              <div>
+                <div style="font-weight:800; font-size:1.05rem;"><i class="fa-solid fa-truck-front" style="color:#16a34a;"></i> 2. ตรวจสภาพรถ 6 ล้อ & ก่อนออกรถ</div>
+                <div style="font-size:0.84rem; color:var(--text-secondary);">มาตรฐาน F-CAM-032_r3 (ดีเซล/EV) + เข็มขัด พขร./ผขถ. & กล้อง REC</div>
+              </div>
+              <span id="homeStatusTrk" class="badge-pill badge-warn">รอตรวจ</span>
+            </div>
+            <button type="button" id="btnLaunchTrk" class="btn-touch btn-success" onclick="tryOpenPermittedModule('truck')" style="margin-top:0.5rem;">
+              <i class="fa-solid fa-clipboard-check"></i> เริ่มตรวจสภาพรถบรรทุก 6 ล้อ
+            </button>
+          </div>
+
+          <!-- Core Module C: Maintenance & Expense Bill -->
+          <div class="ent-card" style="border-left:5px solid #d97706;">
+            <div style="margin-bottom:0.4rem;">
+              <div style="font-weight:800; font-size:1.05rem;"><i class="fa-solid fa-screwdriver-wrench" style="color:#d97706;"></i> 3. แจ้งซ่อมบำรุง & บันทึกบิลค่าซ่อม</div>
+              <div style="font-size:0.84rem; color:var(--text-secondary);">แจ้งอาการเสียรายหมวด • คำนวณอะไหล่/ค่าแรง + VAT 7% • อัปโหลดใบเสร็จ</div>
+            </div>
+            <button type="button" id="btnLaunchMnt" class="btn-touch btn-amber" onclick="tryOpenPermittedModule('maintenance')" style="margin-top:0.5rem;">
+              <i class="fa-solid fa-file-invoice-dollar"></i> เปิดใบแจ้งซ่อม / ส่งบิลค่าซ่อม
+            </button>
+          </div>
+
+          <!-- Safety Rules & Emergency Accordion -->
+          <div class="ent-accordion">
+            <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+              <span><i class="fa-solid fa-shield-halved" style="color:var(--brand-primary);"></i> กฎความปลอดภัยหลัก SCGJWD & TTMK</span>
+              <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+            </button>
+            <div class="ent-accordion-body" style="font-size:0.88rem; color:var(--text-secondary);">
+              <ul style="margin:0; padding-left:1.2rem; display:grid; gap:0.35rem;">
+                <li>แอลกอฮอล์ต้องเป็น <strong>0.00 mg%</strong> เท่านั้น และความดัน <strong>ต่ำกว่า 140/90 mmHg</strong></li>
+                <li>จำกัดความเร็วรถบรรทุกไม่เกิน <strong>80 กม./ชม.</strong> ขับต่อเนื่องไม่เกิน 4 ชม. พักอย่างน้อย 30 นาที</li>
+                <li>คาดเข็มขัดนิรภัยตลอดเวลา และตรวจสอบไฟสถานะกล้องหน้ารถ <strong>REC</strong> ก่อนออกเดินทางทุกเที่ยว</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 2: แชทตรงศูนย์ควบคุม 1:1 & โทรฟรีผ่านเน็ต (CHAT & VOIP)
+             ================================================================ -->
+        <section id="tab-view-chat" class="hidden">
+          <div class="ent-card" style="padding:0.75rem 0.9rem; margin-bottom:0.6rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+              <div>
+                <div style="font-weight:800; font-size:0.98rem;">
+                  <i class="fa-solid fa-headset" style="color:var(--brand-primary);"></i> ศูนย์ควบคุม TTMK & AI Copilot
+                </div>
+                <div style="font-size:0.75rem; color:var(--text-muted);">
+                  🔒 ห้องแชทเฉพาะกิจ 1:1 (ปิดกั้นแชทระหว่างคนขับ • ไร้โควตาข้อความ)
+                </div>
+              </div>
+              <button type="button" class="btn-touch btn-success" onclick="VoipEngine.startOutgoingCall()"
+                      style="width:auto; min-height:48px; padding:0.45rem 0.85rem; font-size:0.88rem; flex-shrink:0;">
+                <i class="fa-solid fa-phone-volume"></i> โทรฟรี (เน็ต)
+              </button>
+            </div>
+
+            <!-- Data Lifecycle Policy Notice (Auto-Backup Day 1 & 6-Month Retention) -->
+            <div style="margin-top:0.55rem; padding:0.45rem 0.65rem; border-radius:0.6rem; background:var(--bg-elevated); border:1px solid var(--border-strong); display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+              <div style="font-size:0.74rem; color:var(--text-secondary);">
+                <i class="fa-brands fa-google-drive" style="color:#16a34a;"></i>
+                <span id="chatBackupStatusText">สำรองขึ้น Google Drive อัตโนมัติทุกวันที่ 1 ของเดือน • เก็บย้อนหลังไม่เกิน 6 เดือน</span>
+              </div>
+              <button type="button" onclick="checkAndRunMonthlyChatDriveBackup(true)"
+                      style="border:1px solid var(--border-strong); background:var(--bg-surface); color:var(--text-primary); border-radius:0.45rem; padding:0.25rem 0.5rem; font-size:0.72rem; font-weight:700; cursor:pointer; flex-shrink:0;">
+                สำรองทันที
+              </button>
+            </div>
+          </div>
+
+          <div class="chat-container">
+            <div id="chatMessagesBox" class="chat-messages-box"></div>
+
+            <!-- Quick Action Prompt Chips -->
+            <div class="quick-chip-scroll">
+              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('ตรวจรถและเป่าแอลกอฮอล์เสร็จแล้ว พร้อมออกเดินทางครับ')">✅ แจ้งพร้อมออกรถ</button>
+              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('ขอคำแนะนำขั้นตอนตรวจรถ F-CAM-032')">📋 ขั้นตอนตรวจรถ</button>
+              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('แจ้งเหตุรถขัดข้องฉุกเฉิน ขอคำแนะนำจุดจอด')">🚨 แจ้งเหตุรถเสีย</button>
+              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('สอบถามเกณฑ์แอลกอฮอล์และความดันโลหิต')">🩺 เกณฑ์สุขภาพ</button>
+            </div>
+
+            <!-- Message Input & Photo Attachment Row -->
+            <div style="display:flex; gap:0.4rem; align-items:center; margin-top:0.25rem;">
+              <button type="button" class="btn-touch btn-outline" style="width:52px; padding:0; flex-shrink:0;"
+                      onclick="TruckWizard.openDedicatedLiveSnap('chatLivePhoto', 'ถ่ายภาพสดส่งศูนย์ควบคุม', 'environment')" title="ถ่ายภาพสด">
+                <i class="fa-solid fa-camera"></i>
+              </button>
+              <label class="btn-touch btn-outline" style="width:52px; padding:0; flex-shrink:0; margin:0;" title="แนบรูปจากเครื่อง">
+                <i class="fa-solid fa-image"></i>
+                <input type="file" accept="image/*" class="hidden" onchange="handleChatGalleryUpload(this)">
+              </label>
+              <input type="text" id="chatTextInput" class="ent-input" placeholder="พิมพ์ข้อความถึงศูนย์ควบคุม..."
+                     onkeydown="if(event.key==='Enter'){event.preventDefault(); sendDriverChatMessage();}">
+              <button type="button" class="btn-touch btn-primary" style="width:58px; padding:0; flex-shrink:0;" onclick="sendDriverChatMessage()">
+                <i class="fa-solid fa-paper-plane"></i>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 3: รายงานส่วนตัว, เซ็นชื่อดิจิทัล & ส่งออก PDF (REPORTS & E-SIGN)
+             ================================================================ -->
+        <section id="tab-view-reports" class="hidden">
+          <div class="ent-card" style="padding:0.8rem;">
+            <div style="font-weight:800; font-size:1.05rem; margin-bottom:0.5rem;">
+              <i class="fa-solid fa-file-signature" style="color:var(--brand-primary);"></i> ประวัติรายงานส่วนตัว & ส่งออก PDF
+            </div>
+            <div class="font-scale-group" style="width:100%; display:grid; grid-template-columns:repeat(4, 1fr);">
+              <button type="button" id="repFilter_all" class="font-scale-btn active" onclick="setReportCategoryFilter('all')">ทั้งหมด</button>
+              <button type="button" id="repFilter_alcohol" class="font-scale-btn" onclick="setReportCategoryFilter('alcohol')">แอลกอฮอล์</button>
+              <button type="button" id="repFilter_truck" class="font-scale-btn" onclick="setReportCategoryFilter('truck')">ตรวจรถ</button>
+              <button type="button" id="repFilter_maintenance" class="font-scale-btn" onclick="setReportCategoryFilter('maintenance')">แจ้งซ่อม</button>
+            </div>
+          </div>
+
+          <div id="myReportsListContainer"></div>
+        </section>
+
+        <!-- ================================================================
+             TAB 4: ข้อมูลฉัน & ลายเซ็นมาตรฐาน (DRIVER PROFILE & SETTINGS)
+             ================================================================ -->
+        <section id="tab-view-profile" class="hidden">
+          <div class="ent-card" style="display:flex; align-items:center; gap:0.9rem;">
+            <img id="profAvatarImg" src="" alt="รูปใบหน้าต้นแบบ" style="width:4.6rem; height:4.6rem; border-radius:1rem; object-fit:cover; border:2px solid var(--border-focus);">
+            <div>
+              <div id="profNameText" style="font-size:1.15rem; font-weight:800;">-</div>
+              <div id="profIdPhoneText" style="font-size:0.88rem; color:var(--text-secondary); font-weight:600;">-</div>
+              <div id="profDeptText" style="font-size:0.8rem; color:var(--brand-primary); font-weight:700; margin-top:0.15rem;">-</div>
+            </div>
+          </div>
+
+          <!-- Vehicle Switcher -->
+          <div class="ent-card">
+            <label class="ent-label" for="profVehicleSelect">🚚 ทะเบียนรถประจำตัว / รถที่ขับวันนี้</label>
+            <select id="profVehicleSelect" class="ent-select" onchange="updateAssignedVehiclePlate(this.value)"></select>
+          </div>
+
+          <!-- Standard Profile Signature Manager -->
+          <div class="ent-card">
+            <div style="font-weight:800; font-size:0.98rem; margin-bottom:0.25rem;">
+              <i class="fa-solid fa-pen-fancy" style="color:var(--brand-primary);"></i> ลายเซ็นมาตรฐานประจำตัว (ผูกไว้ใช้ด่วน)
+            </div>
+            <div style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:0.6rem;">
+              ใช้นิ้วเซ็นเก็บไว้ครั้งเดียว เมื่อเปิดใบรายงานสามารถกด "ดึงลายเซ็นที่บันทึกไว้" เพื่อประทับลงเอกสารได้ทันที
+            </div>
+            <div class="esign-canvas-wrap">
+              <canvas id="profileMasterSignCanvas"></canvas>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1.5fr; gap:0.5rem; margin-top:0.65rem;">
+              <button type="button" class="btn-touch btn-outline" onclick="ESignPad.clear('profileMasterSignCanvas')">
+                <i class="fa-solid fa-eraser"></i> ล้างลายเซ็น
+              </button>
+              <button type="button" class="btn-touch btn-primary" onclick="saveProfileMasterSignature()">
+                <i class="fa-solid fa-floppy-disk"></i> บันทึกลายเซ็นมาตรฐาน
+              </button>
+            </div>
+          </div>
+
+          <!-- System Connectivity, PWA & APK Readiness Accordion -->
+          <div class="ent-accordion">
+            <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+              <span><i class="fa-solid fa-server"></i> สถานะการเชื่อมต่อ Google Sheets & VoIP</span>
+              <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+            </button>
+            <div class="ent-accordion-body" style="font-size:0.85rem;">
+              <div style="margin-bottom:0.4rem;"><strong>Google Sheet กลาง:</strong> เชื่อมต่อฐานข้อมูล TTMK สำเร็จ</div>
+              <div style="margin-bottom:0.6rem;"><strong>สถานะ WebRTC VoIP:</strong> <span id="profilePeerStatus">พร้อมใช้งาน</span></div>
+              <label class="ent-label" for="profMobileGasUrlInput" style="font-size:0.82rem;">URL Apps Script ส่วนขยายแชท/สำรอง Drive (ถ้ามี):</label>
+              <input type="url" id="profMobileGasUrlInput" class="ent-input" placeholder="https://script.google.com/macros/s/.../exec" style="margin-bottom:0.5rem;">
+              <button type="button" class="btn-touch btn-outline" onclick="saveCustomMobileExtGasUrl()">บันทึกตั้งค่า API</button>
+            </div>
+          </div>
+
+          <button type="button" id="btnInstallPwa" class="btn-touch btn-outline" onclick="triggerPwaInstall()" style="margin-bottom:0.75rem;">
+            <i class="fa-solid fa-mobile-screen-button" style="color:var(--brand-primary);"></i> ติดตั้งแอปลงจอมือถือ (PWA / Android APK)
+          </button>
+
+          <button type="button" class="btn-touch btn-danger" onclick="logoutDriverSession()">
+            <i class="fa-solid fa-right-from-bracket"></i> ออกจากระบบ / สลับพนักงาน
+          </button>
+        </section>
+
+      </div>
+
+      <!-- ==================================================================
+           PERSISTENT 4-TAB BOTTOM NAVIGATION BAR (Min Height 60px)
+           ================================================================== -->
+      <nav class="bottom-nav-bar" aria-label="เมนูหลักด้านล่าง">
+        <button type="button" id="bnav-home" class="bottom-nav-btn active" onclick="trySwitchPermittedTab('home')">
+          <i class="fa-solid fa-house"></i>
+          <span>1. หน้าหลัก</span>
+        </button>
+        <button type="button" id="bnav-chat" class="bottom-nav-btn" onclick="trySwitchPermittedTab('chat')">
+          <i class="fa-solid fa-comments"></i>
+          <span>2. แชท/โทรศูนย์</span>
+        </button>
+        <button type="button" id="bnav-reports" class="bottom-nav-btn" onclick="trySwitchPermittedTab('reports')">
+          <i class="fa-solid fa-file-pdf"></i>
+          <span>3. รายงาน/PDF</span>
+        </button>
+        <button type="button" id="bnav-profile" class="bottom-nav-btn" onclick="trySwitchPermittedTab('profile')">
+          <i class="fa-solid fa-id-card"></i>
+          <span>4. ข้อมูลฉัน</span>
+        </button>
+      </nav>
+    </main>
+
+  </div>
+
+  <!-- ======================================================================
+       MODAL MODULE A: ALCOHOL & HEALTH AI (3-STEP WIZARD)
+       ====================================================================== -->
+  <div id="modal-module-alcohol" class="fullscreen-modal">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:1rem;"><i class="fa-solid fa-heart-pulse" style="color:#0284c7;"></i> ตรวจแอลกอฮอล์ & ความดัน</div>
+      <button type="button" class="theme-toggle-btn" onclick="AlcWizard.close()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+
+    <div style="padding:0.9rem;">
+      <div class="step-progress-bar" style="grid-template-columns:repeat(3, 1fr);">
+        <div id="alcStepPill1" class="step-pill active">1. สแกนหน้า 1:1</div>
+        <div id="alcStepPill2" class="step-pill">2. เป่าแอลกอฮอล์</div>
+        <div id="alcStepPill3" class="step-pill">3. วัดความดัน</div>
+      </div>
+
+      <!-- STEP 1: 1:1 Face Verification -->
+      <div id="alcStepPanel1" class="ent-card">
+        <div style="display:flex; align-items:center; gap:0.75rem; margin-bottom:0.75rem;">
+          <img id="alcMasterFaceImg" src="" alt="Master Face" style="width:3.4rem; height:3.4rem; border-radius:0.75rem; object-fit:cover; border:2px solid var(--border-focus);">
+          <div style="font-size:0.86rem;">
+            <strong>ขั้นตอนที่ 1: ยืนยันใบหน้าสด 1:1</strong>
+            <div style="color:var(--text-secondary);">จัดใบหน้าให้อยู่ในกรอบวงรี ไม่สวมหมวกหรือแว่นดำ</div>
+          </div>
+        </div>
+
+        <div class="camera-stage" style="margin-bottom:0.75rem;">
+          <video id="alcFaceVideo" autoplay playsinline muted></video>
+          <img id="alcFaceCapturedImg" class="hidden" alt="Captured Face">
+          <div class="camera-guide-oval"></div>
+        </div>
+
+        <div style="margin-bottom:0.65rem; text-align:center;">
+          <span id="alcFaceResultBadge" class="badge-pill hidden"></span>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.65rem;">
+          <button type="button" class="btn-touch btn-outline" onclick="AlcWizard.retakeFace()">
+            <i class="fa-solid fa-rotate-right"></i> เปิดกล้องใหม่
+          </button>
+          <button type="button" class="btn-touch btn-primary" onclick="AlcWizard.captureAndVerifyFace()">
+            <i class="fa-solid fa-camera"></i> ถ่ายสแกนใบหน้า
+          </button>
+        </div>
+
+        <button type="button" id="btnAlcNextToStep2" class="btn-touch btn-success" disabled onclick="AlcWizard.goStep2()">
+          ไปขั้นตอนที่ 2: ถ่ายเครื่องเป่าแอลกอฮอล์ <i class="fa-solid fa-arrow-right"></i>
+        </button>
+      </div>
+
+      <!-- STEP 2: Live Breathalyzer Camera + AI Auto-OCR + Zero Tolerance -->
+      <div id="alcStepPanel2" class="ent-card hidden">
+        <div style="margin-bottom:0.65rem;">
+          <strong>ขั้นตอนที่ 2: ถ่ายหน้าจอเครื่องเป่าแอลกอฮอล์สด</strong>
+          <div style="font-size:0.84rem; color:#dc2626; font-weight:700;">* บังคับถ่ายสดจากกล้องเท่านั้น ห้ามอัปโหลดจากแกลเลอรี</div>
+        </div>
+
+        <div class="camera-stage" style="margin-bottom:0.75rem;">
+          <video id="alcMeterVideo" autoplay playsinline muted></video>
+          <img id="alcMeterCapturedImg" class="hidden" alt="Breathalyzer Meter">
+          <div class="camera-guide-frame"></div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:0.5rem; margin-bottom:0.75rem;">
+          <button type="button" class="btn-touch btn-outline" onclick="AlcWizard.retakeMeter()">
+            <i class="fa-solid fa-rotate-right"></i> ถ่ายใหม่
+          </button>
+          <button type="button" class="btn-touch btn-primary" onclick="AlcWizard.captureAndOcrAlcohol()">
+            <i class="fa-solid fa-camera"></i> ถ่าย & อ่านค่า AI OCR
+          </button>
+        </div>
+
+        <div style="margin-bottom:0.6rem;">
+          <span id="alcOcrStatusBox" class="badge-pill hidden"></span>
+        </div>
+
+        <div style="margin-bottom:0.75rem;">
+          <label class="ent-label" for="alcValueInput">ค่าแอลกอฮอล์ที่อ่านได้ (mg%)</label>
+          <input type="number" id="alcValueInput" step="0.01" min="0" value="0.00" class="ent-input" oninput="AlcWizard.alcoholConfirmed=false;">
+        </div>
+
+        <button type="button" class="btn-touch btn-amber" onclick="AlcWizard.confirmZeroTolerance()" style="margin-bottom:0.65rem;">
+          <i class="fa-solid fa-shield-halved"></i> ยืนยันค่า 0.00 mg% (Zero Tolerance)
+        </button>
+
+        <div style="margin-bottom:0.65rem; text-align:center;">
+          <span id="alcZeroConfirmBadge" class="badge-pill hidden"></span>
+        </div>
+
+        <button type="button" id="btnAlcNextToStep3" class="btn-touch btn-success" disabled onclick="AlcWizard.goStep3()">
+          ไปขั้นตอนที่ 3: วัดความดันโลหิต <i class="fa-solid fa-arrow-right"></i>
+        </button>
+      </div>
+
+      <!-- STEP 3: Blood Pressure Monitor + SYS/DIA/PULSE -->
+      <div id="alcStepPanel3" class="ent-card hidden">
+        <div style="margin-bottom:0.65rem;">
+          <strong>ขั้นตอนที่ 3: ถ่ายหน้าจอเครื่องวัดความดัน & บันทึกค่า</strong>
+          <div style="font-size:0.84rem; color:var(--text-secondary);">เกณฑ์ปกติ: ตัวบน SYS &lt; 140 และตัวล่าง DIA &lt; 90 mmHg</div>
+        </div>
+
+        <div class="camera-stage" style="margin-bottom:0.75rem;">
+          <video id="alcBpVideo" autoplay playsinline muted></video>
+          <img id="alcBpCapturedImg" class="hidden" alt="BP Monitor">
+          <div class="camera-guide-frame"></div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:0.5rem; margin-bottom:0.65rem;">
+          <button type="button" class="btn-touch btn-outline" onclick="AlcWizard.retakeBp()">ถ่ายใหม่</button>
+          <button type="button" class="btn-touch btn-primary" onclick="AlcWizard.captureBpMonitor()">
+            <i class="fa-solid fa-camera"></i> ถ่ายหน้าจอความดัน
+          </button>
+        </div>
+
+        <div style="margin-bottom:0.65rem;">
+          <span id="alcBpPhotoBadge" class="badge-pill hidden"></span>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:0.5rem; margin-bottom:0.65rem;">
+          <div>
+            <label class="ent-label" for="bpSysInput">SYS (บน)</label>
+            <input type="number" id="bpSysInput" value="118" class="ent-input" oninput="AlcWizard.evaluateBpCriteria()">
+          </div>
+          <div>
+            <label class="ent-label" for="bpDiaInput">DIA (ล่าง)</label>
+            <input type="number" id="bpDiaInput" value="78" class="ent-input" oninput="AlcWizard.evaluateBpCriteria()">
+          </div>
+          <div>
+            <label class="ent-label" for="bpPulseInput">PULSE</label>
+            <input type="number" id="bpPulseInput" value="74" class="ent-input" oninput="AlcWizard.evaluateBpCriteria()">
+          </div>
+        </div>
+
+        <div style="margin-bottom:0.85rem;">
+          <span id="bpAssessmentBadge" class="badge-pill badge-pass">เกณฑ์ปกติ</span>
+        </div>
+
+        <button type="button" class="btn-touch btn-success" onclick="AlcWizard.submitAll()">
+          <i class="fa-solid fa-cloud-arrow-up"></i> บันทึกผลตรวจแอลกอฮอล์และความดัน
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL MODULE B: CHECKTRUCK 6-WHEEL (ICE/EV) + PRE-DEPARTURE READINESS
+       ====================================================================== -->
+  <div id="modal-module-truck" class="fullscreen-modal">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:1rem;"><i class="fa-solid fa-truck-front" style="color:#16a34a;"></i> ตรวจรถ 6 ล้อ (F-CAM-032_r3)</div>
+      <button type="button" class="theme-toggle-btn" onclick="TruckWizard.close()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+
+    <div style="padding:0.9rem;">
+      <div class="step-progress-bar" style="grid-template-columns:1fr 1fr;">
+        <div id="trkStepPill1" class="step-pill active">1. ตรวจสภาพรอบคัน</div>
+        <div id="trkStepPill2" class="step-pill">2. เข็มขัด & กล้อง REC</div>
+      </div>
+
+      <!-- STEP 1: Vehicle Type, Mode & Checklist Accordions -->
+      <div id="trkStepPanel1">
+        <div class="ent-card">
+          <label class="ent-label">เลือกประเภทรถบรรทุก 6 ล้อ</label>
+          <div class="check-toggle-group" style="margin-bottom:0.8rem;">
+            <button type="button" id="btnFuelICE" class="check-choice-btn pass-active" onclick="TruckWizard.setFuelType('ICE')">⛽ ดีเซล (ICE)</button>
+            <button type="button" id="btnFuelEV" class="check-choice-btn" onclick="TruckWizard.setFuelType('EV')">⚡ ไฟฟ้า (EV)</button>
+          </div>
+
+          <label class="ent-label">โหมดการตรวจเช็ก</label>
+          <div class="check-toggle-group" style="margin-bottom:0.8rem;">
+            <button type="button" id="btnModeQuick" class="check-choice-btn pass-active" onclick="TruckWizard.setInspectionMode('quick')">ตรวจด่วนวันธรรมดา</button>
+            <button type="button" id="btnModeDetailed" class="check-choice-btn" onclick="TruckWizard.setInspectionMode('detailed')">ตรวจละเอียด/วันจันทร์</button>
+          </div>
+
+          <label class="ent-label" for="trkOdometerInput">เลขไมล์ปัจจุบัน (กม.) *</label>
+          <input type="number" id="trkOdometerInput" class="ent-input" value="152500">
+        </div>
+
+        <div id="trkChecklistContainer"></div>
+
+        <!-- Forced Live Photo Box when Detailed/Monday or Defect Found -->
+        <div id="trkDetailedPhotoBox" class="ent-card hidden" style="border-color:#d97706;">
+          <div style="font-weight:800; margin-bottom:0.4rem; color:#d97706;">
+            📸 ภาพถ่ายบังคับ (โหมดตรวจละเอียดวันจันทร์ / พบจุดชำรุด)
+          </div>
+          <img id="trkPreview_monday" class="hidden" alt="สภาพรถ" style="width:100%; border-radius:0.75rem; margin-bottom:0.5rem;">
+          <button type="button" class="btn-touch btn-amber" onclick="TruckWizard.openDedicatedLiveSnap('monday', 'ถ่ายภาพสภาพรถ / จุดชำรุด', 'environment')">
+            <i class="fa-solid fa-camera"></i> เปิดกล้องสดถ่ายสภาพรถ
+          </button>
+        </div>
+
+        <div class="ent-card">
+          <label class="ent-label" for="trkDefectsNoteInput">หมายเหตุ / รายละเอียดจุดชำรุดเพิ่มเติม</label>
+          <input type="text" id="trkDefectsNoteInput" class="ent-input" placeholder="ระบุถ้ามี (หากปกติเว้นว่างได้)">
+        </div>
+
+        <button type="button" class="btn-touch btn-primary" onclick="TruckWizard.goToPreDepartureStep()">
+          ไปขั้นตอนสุดท้าย: ความพร้อมห้องโดยสาร <i class="fa-solid fa-arrow-right"></i>
+        </button>
+      </div>
+
+      <!-- STEP 2: Pre-Departure Cabin Readiness (Driver Belt, Assistant Belt, Dashcam REC) -->
+      <div id="trkStepPanel2" class="hidden">
+        <!-- 1. Driver Seatbelt -->
+        <div class="ent-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem;">
+            <strong>1. ภาพถ่าย พขร. คาดเข็มขัดนิรภัย *</strong>
+            <span id="trkDriverBeltBadge" class="badge-pill badge-fail">ยังไม่ถ่าย</span>
+          </div>
+          <img id="trkPreview_driverBelt" class="hidden" alt="Driver Seatbelt" style="width:100%; border-radius:0.75rem; margin-bottom:0.5rem;">
+          <button type="button" class="btn-touch btn-primary" onclick="TruckWizard.openDedicatedLiveSnap('driverBelt', 'พขร. คาดเข็มขัดนิรภัย', 'user')">
+            <i class="fa-solid fa-camera"></i> เปิดกล้องสด: ถ่าย พขร. คาดเข็มขัด
+          </button>
+        </div>
+
+        <!-- 2. Assistant Seatbelt + Exemption Checkbox -->
+        <div class="ent-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem;">
+            <strong>2. ภาพถ่ายพนักงานท้ายรถ (ผขถ.) คาดเข็มขัด *</strong>
+            <span id="trkAssistantStatusBadge" class="badge-pill badge-fail">ยังไม่ถ่าย</span>
+          </div>
+
+          <label style="display:flex; align-items:center; gap:0.6rem; padding:0.65rem; border-radius:0.75rem; background:var(--bg-elevated); border:1.5px solid var(--border-strong); margin-bottom:0.6rem; cursor:pointer; font-weight:700;">
+            <input type="checkbox" id="trkNoAssistantChk" style="width:1.35rem; height:1.35rem;" onchange="TruckWizard.toggleNoAssistant(this.checked)">
+            <span>เที่ยวนี้ไม่มี ผขถ. (ยกเว้นการถ่ายภาพจุดนี้)</span>
+          </label>
+
+          <div id="trkAssistantCaptureArea">
+            <img id="trkPreview_assistBelt" class="hidden" alt="Assistant Seatbelt" style="width:100%; border-radius:0.75rem; margin-bottom:0.5rem;">
+            <button type="button" class="btn-touch btn-primary" onclick="TruckWizard.openDedicatedLiveSnap('assistBelt', 'ผขถ. คาดเข็มขัดนิรภัย', 'environment')">
+              <i class="fa-solid fa-camera"></i> เปิดกล้องสด: ถ่าย ผขถ. คาดเข็มขัด
+            </button>
+          </div>
+        </div>
+
+        <!-- 3. Dashcam REC Operational Check -->
+        <div class="ent-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem;">
+            <strong>3. กล้องบันทึกภาพหน้ารถ (เห็นไฟสถานะ REC) *</strong>
+            <span id="trkDashcamBadge" class="badge-pill badge-fail">ยังไม่ถ่าย</span>
+          </div>
+          <div style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:0.5rem;">
+            ถ่ายขณะสตาร์ตเครื่องยนต์ ให้เห็นไฟบันทึก REC และมุมมองหน้ารถชัดเจน
+          </div>
+          <img id="trkPreview_dashcam" class="hidden" alt="Dashcam REC" style="width:100%; border-radius:0.75rem; margin-bottom:0.5rem;">
+          <button type="button" class="btn-touch btn-primary" onclick="TruckWizard.openDedicatedLiveSnap('dashcam', 'กล้องหน้ารถสถานะไฟ REC', 'environment')">
+            <i class="fa-solid fa-video"></i> เปิดกล้องสด: ถ่ายกล้องหน้ารถ REC
+          </button>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1.6fr; gap:0.5rem;">
+          <button type="button" class="btn-touch btn-outline" onclick="TruckWizard.backToStep1()">ย้อนกลับ</button>
+          <button type="button" class="btn-touch btn-success" onclick="TruckWizard.submitTruckInspection()">
+            <i class="fa-solid fa-cloud-arrow-up"></i> ส่งใบตรวจรถ & สร้าง PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL MODULE C: MAINTENANCE & EXPENSE BILLS (VAT 7% AUTO-CALC)
+       ====================================================================== -->
+  <div id="modal-module-maint" class="fullscreen-modal">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:1rem;"><i class="fa-solid fa-screwdriver-wrench" style="color:#d97706;"></i> แจ้งซ่อม & บันทึกบิลค่าซ่อม</div>
+      <button type="button" class="theme-toggle-btn" onclick="MaintWizard.close()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+
+    <div style="padding:0.9rem;">
+      <div class="ent-card">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.55rem; margin-bottom:0.7rem;">
+          <div>
+            <label class="ent-label" for="mntCategorySelect">หมวดหมู่อาการเสีย</label>
+            <select id="mntCategorySelect" class="ent-select">
+              <option value="เบรก/ลม">เบรก/ลม</option>
+              <option value="เครื่องยนต์">เครื่องยนต์ / มอเตอร์ EV</option>
+              <option value="ยาง/ล้อ">ยาง/ล้อ</option>
+              <option value="แอร์">แอร์ / ห้องโดยสาร</option>
+              <option value="ระบบไฟ">ระบบไฟ</option>
+              <option value="ช่วงล่าง">ช่วงล่าง / แหนบ</option>
+            </select>
+          </div>
+          <div>
+            <label class="ent-label" for="mntUrgencySelect">ความเร่งด่วน</label>
+            <select id="mntUrgencySelect" class="ent-select">
+              <option value="ปกติ">ปกติ (ตามรอบ)</option>
+              <option value="ด่วน">ด่วน (ต้องซ่อมทันที)</option>
+              <option value="ฉุกเฉินจอดเสีย">ฉุกเฉินจอดเสียกลางทาง</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-bottom:0.7rem;">
+          <label class="ent-label" for="mntOdoInput">เลขไมล์ขณะแจ้งซ่อม (กม.)</label>
+          <input type="number" id="mntOdoInput" class="ent-input" value="152500">
+        </div>
+
+        <div style="margin-bottom:0.7rem;">
+          <label class="ent-label" for="mntSymptomInput">รายละเอียดอาการเสีย / งานซ่อม *</label>
+          <textarea id="mntSymptomInput" class="ent-textarea" placeholder="อธิบายอาการที่พบ เช่น ลมเบรกรั่ว / เปลี่ยนหลอดไฟท้าย..."></textarea>
+        </div>
+
+        <img id="mntPreviewDefect" class="hidden" alt="ภาพจุดชำรุด" style="width:100%; border-radius:0.75rem; margin-bottom:0.5rem;">
+        <button type="button" class="btn-touch btn-outline" onclick="TruckWizard.openDedicatedLiveSnap('mntDefect', 'ถ่ายภาพจุดชำรุดเสียหาย', 'environment')">
+          <i class="fa-solid fa-camera"></i> ถ่ายภาพจุดชำรุดประกอบ
+        </button>
+      </div>
+
+      <!-- Expense & Parts Builder + VAT 7% -->
+      <div class="ent-card">
+        <div style="font-weight:800; font-size:0.98rem; margin-bottom:0.55rem;">
+          🧾 บันทึกรายการอะไหล่ / ค่าแรง & คำนวณ VAT 7%
+        </div>
+
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label" for="mntGarageInput">ชื่ออู่ / ศูนย์บริการ / ร้านอะไหล่</label>
+          <input type="text" id="mntGarageInput" class="ent-input" placeholder="เช่น ศูนย์อีซูซุ สระบุรี / อู่ช่างสมศักดิ์">
+        </div>
+
+        <div id="mntPartsListContainer"></div>
+
+        <button type="button" class="btn-touch btn-outline" onclick="MaintWizard.addPartRow()" style="margin-bottom:0.75rem;">
+          <i class="fa-solid fa-plus"></i> เพิ่มรายการอะไหล่
+        </button>
+
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label" for="mntLaborInput">ค่าแรงช่างรวม (บาท)</label>
+          <input type="number" id="mntLaborInput" min="0" step="0.01" value="0" class="ent-input" oninput="MaintWizard.recalcTotals()">
+        </div>
+
+        <label style="display:flex; align-items:center; gap:0.6rem; padding:0.65rem; border-radius:0.75rem; background:var(--bg-elevated); border:1.5px solid var(--border-strong); margin-bottom:0.75rem; cursor:pointer; font-weight:700;">
+          <input type="checkbox" id="mntVatChk" checked style="width:1.35rem; height:1.35rem;" onchange="MaintWizard.recalcTotals()">
+          <span>คิดภาษีมูลค่าเพิ่ม VAT 7% อัตโนมัติ</span>
+        </label>
+
+        <div style="padding:0.75rem; border-radius:0.8rem; background:var(--bg-elevated); border:1.5px solid var(--border-strong); margin-bottom:0.75rem;">
+          <div style="display:flex; justify-content:space-between; font-size:0.88rem;">
+            <span>รวมค่าอะไหล่:</span><strong id="mntPartsSumLabel">0.00</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:0.88rem; margin-top:0.2rem;">
+            <span>ภาษี VAT 7%:</span><strong id="mntVatSumLabel">0.00</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:1.1rem; margin-top:0.4rem; padding-top:0.4rem; border-top:1px solid var(--border-strong); color:var(--brand-primary);">
+            <strong>ยอดสุทธิรวมทั้งสิ้น:</strong><strong id="mntGrandTotalLabel">0.00 บาท</strong>
+          </div>
+        </div>
+
+        <img id="mntPreviewBill" class="hidden" alt="ภาพใบเสร็จ" style="width:100%; border-radius:0.75rem; margin-bottom:0.5rem;">
+        <button type="button" class="btn-touch btn-outline" onclick="TruckWizard.openDedicatedLiveSnap('mntBill', 'ถ่ายภาพใบเสร็จรับเงิน / บิลค่าซ่อม', 'environment')" style="margin-bottom:0.8rem;">
+          <i class="fa-solid fa-receipt"></i> ถ่ายภาพใบเสร็จอัปโหลดเข้า Google Drive
+        </button>
+
+        <button type="button" class="btn-touch btn-success" onclick="MaintWizard.submitMaintenance()">
+          <i class="fa-solid fa-cloud-arrow-up"></i> บันทึกแจ้งซ่อม & อัปโหลดบิลเข้า Drive
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       SHARED DEDICATED LIVE CAMERA CAPTURE MODAL (Strict Live Stream Only)
+       ====================================================================== -->
+  <div id="modal-live-snap" class="fullscreen-modal" style="z-index:90;">
+    <div class="wizard-header">
+      <div id="liveSnapModalTitle" style="font-weight:800; font-size:0.98rem;">ถ่ายภาพสด</div>
+      <div style="display:flex; gap:0.35rem;">
+        <button type="button" class="theme-toggle-btn" onclick="LiveCam.flip()"><i class="fa-solid fa-camera-rotate"></i> สลับกล้อง</button>
+        <button type="button" class="theme-toggle-btn" onclick="TruckWizard.closeDedicatedLiveSnap()"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+    <div style="padding:1rem;">
+      <div class="camera-stage" style="margin-bottom:0.9rem;">
+        <video id="sharedLiveSnapVideo" autoplay playsinline muted></video>
+        <div class="camera-guide-frame"></div>
+      </div>
+      <button type="button" class="btn-touch btn-primary" onclick="TruckWizard.confirmDedicatedLiveSnap()">
+        <i class="fa-solid fa-camera"></i> กดถ่ายภาพสดทันที (ย่อขนาด &le;1024px อัตโนมัติ)
+      </button>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL REPORT ACCORDION DETAIL, E-SIGNATURE & PDF SHARE
+       ====================================================================== -->
+  <div id="modal-report-detail" class="fullscreen-modal">
+    <div class="wizard-header">
+      <div id="repModalTitle" style="font-weight:800; font-size:0.96rem;">รายละเอียดรายงาน</div>
+      <button type="button" class="theme-toggle-btn" onclick="closeReportDetailModal()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+
+    <div style="padding:0.9rem;">
+      <!-- Accordion 1: General Info -->
+      <div class="ent-accordion open">
+        <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+          <span>1. ข้อมูลทั่วไป & พนักงานขับรถ</span>
+          <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+        </button>
+        <div id="repAccGeneralBody" class="ent-accordion-body"></div>
+      </div>
+
+      <!-- Accordion 2: Inspection / Expense Results -->
+      <div class="ent-accordion open">
+        <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+          <span>2. ผลการตรวจเช็ก / รายละเอียดค่าใช้จ่าย</span>
+          <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+        </button>
+        <div id="repAccResultBody" class="ent-accordion-body"></div>
+      </div>
+
+      <!-- Accordion 3: Evidence Photos -->
+      <div class="ent-accordion">
+        <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+          <span>3. รูปภาพหลักฐานทั้งหมด (<span id="repPhotoCountLabel">0 รูป</span>)</span>
+          <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+        </button>
+        <div id="repAccPhotosBody" class="ent-accordion-body"></div>
+      </div>
+
+      <!-- Accordion 4: Digital E-Signature Pad & PDF Export -->
+      <div class="ent-accordion open">
+        <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+          <span>4. ลงลายมือชื่ออิเล็กทรอนิกส์ (E-Signature)</span>
+          <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+        </button>
+        <div class="ent-accordion-body">
+          <div id="repSignedTimestampText" style="font-size:0.84rem; font-weight:700; margin-bottom:0.5rem; color:var(--brand-primary);"></div>
+          <div class="esign-canvas-wrap">
+            <canvas id="reportSignCanvas"></canvas>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:0.45rem; margin-top:0.55rem; margin-bottom:0.55rem;">
+            <button type="button" class="btn-touch btn-outline" onclick="ESignPad.clear('reportSignCanvas')">
+              <i class="fa-solid fa-eraser"></i> ล้างลายเซ็น
+            </button>
+            <button type="button" class="btn-touch btn-amber" onclick="stampSavedSignatureToReport()">
+              <i class="fa-solid fa-stamp"></i> ดึงลายเซ็นที่บันทึกไว้
+            </button>
+          </div>
+          <button type="button" class="btn-touch btn-primary" onclick="confirmSignCurrentReport()">
+            <i class="fa-solid fa-file-circle-check"></i> ยืนยันลงนามในเอกสาร
+          </button>
+        </div>
+      </div>
+
+      <!-- Corporate PDF Download & LINE Web Share Buttons -->
+      <div style="display:grid; gap:0.55rem; margin-top:0.8rem;">
+        <button type="button" class="btn-touch btn-success" onclick="shareCurrentReportPdf()">
+          <i class="fa-solid fa-share-nodes"></i> แชร์ไฟล์ PDF ส่งหัวหน้างาน (LINE / Share)
+        </button>
+        <button type="button" class="btn-touch btn-outline" onclick="downloadCurrentReportPdf()">
+          <i class="fa-solid fa-download" style="color:#dc2626;"></i> ดาวน์โหลดไฟล์ PDF เก็บลงเครื่อง
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       VOIP AUDIO CALL OVERLAY (WebRTC PeerJS Free Internet Call)
+       ====================================================================== -->
+  <div id="modal-voip-call" class="voip-call-overlay">
+    <div style="text-align:center;">
+      <div style="font-size:0.85rem; color:#38bdf8; font-weight:700; letter-spacing:0.04em;">TTMK ENTERPRISE WEBRTC VOIP</div>
+      <h2 style="margin:0.4rem 0 0.2rem 0; font-size:1.45rem;">ศูนย์ควบคุมการเดินรถ TTMK</h2>
+      <div id="voipCallStateLabel" style="font-size:0.95rem; color:#cbd5e1;">กำลังเชื่อมต่อสัญญาณเสียง...</div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; align-items:center; gap:1.2rem;">
+      <div class="voip-pulse-ring">
+        <i class="fa-solid fa-headset"></i>
+      </div>
+      <div id="voipTimerLabel" style="font-size:2.1rem; font-weight:800; font-family:monospace;">00:00</div>
+    </div>
+
+    <div style="width:100%;">
+      <div style="display:flex; justify-content:center; gap:1.8rem; margin-bottom:1.8rem;">
+        <div style="text-align:center;">
+          <button type="button" id="btnVoipMute" class="voip-btn-circle" onclick="VoipEngine.toggleMute()">
+            <i class="fa-solid fa-microphone-slash"></i>
+          </button>
+          <div style="font-size:0.8rem; margin-top:0.35rem;">ปิดไมค์</div>
+        </div>
+        <div style="text-align:center;">
+          <button type="button" id="btnVoipSpeaker" class="voip-btn-circle active-toggle" onclick="VoipEngine.toggleSpeaker()">
+            <i class="fa-solid fa-volume-high"></i>
+          </button>
+          <div style="font-size:0.8rem; margin-top:0.35rem;">ลำโพง</div>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:center;">
+        <button type="button" class="voip-btn-hangup" onclick="VoipEngine.hangupCall(true)" title="วางสาย">
+          <i class="fa-solid fa-phone-slash"></i>
+        </button>
+      </div>
+    </div>
+    <audio id="voipRemoteAudio" autoplay></audio>
+  </div>
+
+  <!-- ======================================================================
+       ADMIN NEW DRIVER REGISTRATION MODAL
+       ====================================================================== -->
+  <div id="modal-admin-register" class="fullscreen-modal">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:1rem;"><i class="fa-solid fa-user-shield" style="color:var(--brand-primary);"></i> ลงทะเบียน พขร. ใหม่ (Admin)</div>
+      <button type="button" class="theme-toggle-btn" onclick="AdminReg.close()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+    <div style="padding:0.9rem;">
+      <div class="ent-card">
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label">รหัสพนักงาน (Auto ID)</label>
+          <input type="text" id="regDriverIdInput" class="ent-input">
+        </div>
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label">ชื่อ - นามสกุล พขร. *</label>
+          <input type="text" id="regNameInput" class="ent-input" placeholder="เช่น นายสมศักดิ์ รักปลอดภัย">
+        </div>
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label">เบอร์โทรศัพท์มือถือ (ใช้ล็อกอินได้) *</label>
+          <input type="tel" id="regPhoneInput" class="ent-input" placeholder="เช่น 0812345678">
+        </div>
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label">อีเมล (เชื่อมใบตรวจรถ)</label>
+          <input type="email" id="regEmailInput" class="ent-input" placeholder="เว้นว่างเพื่อสร้างอัตโนมัติได้">
+        </div>
+        <div style="margin-bottom:0.65rem;">
+          <label class="ent-label">กำหนดรหัส PIN 4 หลัก *</label>
+          <input type="text" id="regPinInput" maxlength="4" inputmode="numeric" class="ent-input" placeholder="เช่น 5678">
+        </div>
+        <div style="margin-bottom:0.8rem;">
+          <label class="ent-label">ทะเบียนรถประจำตัว</label>
+          <select id="regPlateSelect" class="ent-select"></select>
+        </div>
+
+        <img id="adminMasterPreview" class="hidden" alt="Master Face" style="width:100%; border-radius:0.75rem; margin-bottom:0.55rem;">
+        <button type="button" class="btn-touch btn-outline" onclick="TruckWizard.openDedicatedLiveSnap('adminFace', 'ถ่ายใบหน้าต้นแบบ Master Face', 'user')" style="margin-bottom:0.8rem;">
+          <i class="fa-solid fa-camera"></i> เปิดกล้องหน้า: ถ่ายภาพใบหน้าต้นแบบ
+        </button>
+
+        <button type="button" class="btn-touch btn-success" onclick="AdminReg.saveNewDriver()">
+          <i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูลลง Registered_Drivers
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       IN-APP INTERACTIVE TROUBLESHOOTING WIZARD MODAL
+       ====================================================================== -->
+  <div id="modal-troubleshoot" class="fullscreen-modal" style="z-index:100;">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:1rem;"><i class="fa-solid fa-screwdriver-wrench" style="color:#0284c7;"></i> คู่มือแก้ปัญหากล้อง & สแกนหน้า</div>
+      <button type="button" class="theme-toggle-btn" onclick="closeTroubleshootingWizard()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+    <div style="padding:0.9rem;">
+      <div class="ent-card" style="background:var(--status-warn-bg); border-color:var(--status-warn-border); color:var(--status-warn-text); font-weight:700; font-size:0.9rem;" id="troubleshootReasonText"></div>
+
+      <div class="ent-card">
+        <div style="font-weight:800; margin-bottom:0.5rem;">วิธีแก้ไขทีละขั้นตอน (ข้อมูลที่กรอกไว้ไม่หาย):</div>
+        <ol style="margin:0; padding-left:1.25rem; display:grid; gap:0.55rem; font-size:0.92rem;">
+          <li><strong>กรณีเปิดผ่านแอป LINE:</strong> กดปุ่มเมนูมุมขวาบน <code>⋮</code> แล้วเลือก <strong>"เปิดในเบราว์เซอร์เริ่มต้น (Chrome)"</strong> หรือติดตั้งเป็นแอป PWA</li>
+          <li><strong>กรณีกล้องถูกบล็อกสิทธิ์:</strong> แตะไอคอนรูปแม่กุญแจ 🔒 ข้างแถบชื่อเว็บด้านบน &rarr; เลือก <strong>การอนุญาต (Permissions)</strong> &rarr; เปิดสวิตช์ <strong>กล้อง (Camera)</strong> และ <strong>ไมโครโฟน</strong></li>
+          <li><strong>กรณีสแกนใบหน้าไม่ผ่าน:</strong> หันหน้าเข้าหาแสงสว่าง ถอดหมวกและแว่นตาดำ แล้วถือมือถือระดับสายตา</li>
+        </ol>
+      </div>
+
+      <button type="button" class="btn-touch btn-primary" onclick="retryCameraFromWizard()" style="margin-bottom:0.6rem;">
+        <i class="fa-solid fa-rotate"></i> ทดลองเปิดกล้องใหม่อีกครั้ง (ไม่ล้างข้อมูลเดิม)
+      </button>
+      <button type="button" class="btn-touch btn-outline" onclick="closeTroubleshootingWizard()">
+        กลับไปยังหน้าทำงานต่อ
+      </button>
+    </div>
+  </div>
+
+  <!-- Off-screen Corporate A4 PDF Render Staging -->
+  <div id="pdf-render-staging" aria-hidden="true"></div>
+
+  <!-- Modular App Scripts -->
+  <script src="./js/config-and-db.js"></script>
+  <script src="./js/modules-wizard.js"></script>
+  <script src="./js/reports-chat-voip.js"></script>
+  <script src="./js/app-main.js"></script>
+</body>
+</html>

@@ -1,0 +1,537 @@
+/**
+ * ==========================================================================
+ * TTMK Mobile - Driver Edition | Main App Controller, Auth & Accessibility
+ * - Persistent Top Accessibility Toolbar (Theme Switcher + 100/120/140% Font Scale)
+ * - Unified Driver Auth (Driver ID / Phone + 4-Digit PIN + Persistent Session)
+ * - 4-Tab Bottom Navigation Bar & Profile Signature Manager
+ * ==========================================================================
+ */
+
+/* ==========================================================================
+   1. ACCESSIBILITY TOOLBAR (Theme Switcher & Dynamic Font Scaling)
+   ========================================================================== */
+function applySavedAccessibilityPrefs() {
+  const savedTheme = localStorage.getItem('TTMK_MOBILE_THEME') || 'daylight';
+  const savedScale = localStorage.getItem('TTMK_MOBILE_FONT_SCALE') || '100';
+  setAppTheme(savedTheme);
+  setFontScale(savedScale);
+}
+
+function toggleAppTheme() {
+  const current = document.body.getAttribute('data-theme') || 'daylight';
+  const next = current === 'daylight' ? 'night' : 'daylight';
+  setAppTheme(next);
+}
+
+function setAppTheme(themeName) {
+  document.body.setAttribute('data-theme', themeName);
+  localStorage.setItem('TTMK_MOBILE_THEME', themeName);
+  const label = document.getElementById('themeBtnLabel');
+  const icon = document.getElementById('themeBtnIcon');
+  if (label && icon) {
+    if (themeName === 'night') {
+      icon.className = 'fa-solid fa-moon';
+      icon.style.color = '#38bdf8';
+      label.textContent = 'โหมดกลางคืน';
+    } else {
+      icon.className = 'fa-solid fa-sun';
+      icon.style.color = '#d97706';
+      label.textContent = 'โหมดกลางวันคมชัด';
+    }
+  }
+}
+
+function setFontScale(scaleStr) {
+  document.documentElement.setAttribute('data-font-scale', scaleStr);
+  localStorage.setItem('TTMK_MOBILE_FONT_SCALE', scaleStr);
+  ['100', '120', '140'].forEach((s) => {
+    const btn = document.getElementById(`fontScaleBtn_${s}`);
+    if (btn) btn.classList.toggle('active', s === scaleStr);
+  });
+}
+
+/* ==========================================================================
+   2. UNIFIED DRIVER AUTH & PERSISTENT SESSION
+   ========================================================================== */
+function fillDemoLogin(idOrPhone, pin) {
+  document.getElementById('loginIdOrPhoneInput').value = idOrPhone;
+  document.getElementById('loginPinInput').value = pin;
+}
+
+function previewRecognizedDriverOnInput(rawVal) {
+  const hintEl = document.getElementById('loginRecognizedHint');
+  if (!hintEl) return;
+  const trimmed = String(rawVal || '').trim();
+  if (trimmed.length < 3) {
+    hintEl.classList.add('hidden');
+    return;
+  }
+
+  if (typeof applyLocalErpDriverOverrides === 'function') applyLocalErpDriverOverrides();
+  const candidates = findCandidateDriversForLogin(trimmed);
+  hintEl.classList.remove('hidden');
+
+  if (candidates.length > 0) {
+    const d = candidates[0];
+    const normPh = normalizeThaiPhone(d.phone);
+    const fmtPh = normPh.length === 10 ? `${normPh.slice(0, 3)}-${normPh.slice(3, 6)}-${normPh.slice(6)}` : (d.phone || '-');
+    hintEl.className = 'badge-pill badge-pass';
+    hintEl.style.display = 'flex';
+    hintEl.innerHTML = `<i class="fa-solid fa-user-check"></i> พบข้อมูล: ${d.driverName} (${d.driverId}) • เบอร์ระบบ ${fmtPh}`;
+  } else {
+    const asPhone = normalizeThaiPhone(trimmed);
+    if (asPhone.length === 10) {
+      hintEl.className = 'badge-pill badge-warn';
+      hintEl.style.display = 'flex';
+      hintEl.innerHTML = `<i class="fa-solid fa-phone"></i> แปลงเบอร์มาตรฐาน: ${asPhone.slice(0, 3)}-${asPhone.slice(3, 6)}-${asPhone.slice(6)} (ไม่พบในรายชื่อ)`;
+    } else {
+      hintEl.classList.add('hidden');
+    }
+  }
+}
+
+function findCandidateDriversForLogin(rawUser) {
+  const trimmed = String(rawUser || '').trim();
+  if (!trimmed) return [];
+  const cleanUpper = trimmed.toUpperCase();
+  const normId = typeof normalizeDriverIdInput === 'function' ? normalizeDriverIdInput(trimmed) : cleanUpper;
+  const cleanPhone = normalizeThaiPhone(trimmed);
+  const rawDigitsOnly = trimmed.replace(/[^0-9]/g, '');
+  const lowerEmail = trimmed.toLowerCase();
+
+  return (MobileState.driversList || []).filter((d) => {
+    const dIdUpper = String(d.driverId || '').trim().toUpperCase();
+    // 1. Match Driver ID (exact or normalized e.g. drv1 -> DRV-001)
+    if (dIdUpper === cleanUpper || dIdUpper === normId) return true;
+    // 2. Match Canonical 10-digit Thai Phone (handles 614632533, 061-463-2533, +66614632533, 061 463 2533)
+    const drvPhoneNorm = normalizeThaiPhone(d.phone || '');
+    if (cleanPhone.length >= 9 && drvPhoneNorm && drvPhoneNorm === cleanPhone) return true;
+    // 3. Fallback raw digit suffix match (last 9 digits match regardless of prefix)
+    const drvDigits = String(d.phone || '').replace(/[^0-9]/g, '');
+    if (rawDigitsOnly.length >= 9 && drvDigits.length >= 9 && drvDigits.slice(-9) === rawDigitsOnly.slice(-9)) return true;
+    // 4. Fallback Email match (for drivers whose phone in Google Sheets is blank)
+    if (lowerEmail.includes('@') && String(d.email || '').trim().toLowerCase() === lowerEmail) return true;
+    return false;
+  });
+}
+
+async function handleDriverLoginSubmit(e) {
+  if (e) e.preventDefault();
+  if (typeof applyLocalErpDriverOverrides === 'function') {
+    applyLocalErpDriverOverrides();
+  }
+
+  const rawUser = document.getElementById('loginIdOrPhoneInput').value.trim();
+  const rawPin = document.getElementById('loginPinInput').value.trim();
+
+  if (!rawUser || rawPin.length !== 4) {
+    Swal.fire({ icon: 'warning', title: 'กรุณากรอกข้อมูลให้ครบ', text: 'ระบุรหัสพนักงาน เบอร์โทรศัพท์ (มีขีดหรือไม่มี 0 นำหน้าก็ได้) หรืออีเมล คู่กับรหัส PIN 4 หลัก' });
+    return;
+  }
+
+  const candidates = findCandidateDriversForLogin(rawUser);
+
+  if (candidates.length === 0) {
+    Swal.fire({
+      icon: 'error',
+      title: 'ไม่พบข้อมูลพนักงานขับรถ',
+      text: 'ตรวจสอบรหัสพนักงาน เบอร์โทรศัพท์ หรืออีเมลอีกครั้ง หรือให้เจ้าหน้าที่เพิ่มข้อมูลในเมนู ERP กองรถ & พขร.'
+    });
+    return;
+  }
+
+  // Match PIN across candidates (supports duplicate Driver_IDs like DRV-021 disambiguated by their own phone's last 4 digits / PIN!)
+  const checkPinForDriver = (d) => {
+    const expectedPin = String(d.appPin || d.pin || '1234');
+    const phoneTail = normalizeThaiPhone(d.phone || '').slice(-4);
+    const hasExplicitErpPin = Boolean(d.appPin);
+    return hasExplicitErpPin
+      ? rawPin === expectedPin
+      : (rawPin === expectedPin || (phoneTail.length === 4 && rawPin === phoneTail) || rawPin === '1234');
+  };
+
+  const matched = candidates.find(checkPinForDriver) || candidates[0];
+
+  // Enforce ERP Account Status (ACTIVE vs LOCKED / INACTIVE)
+  const acctStatus = String(matched.status || 'ACTIVE').toUpperCase();
+  if (acctStatus !== 'ACTIVE') {
+    Swal.fire({
+      icon: 'error',
+      title: acctStatus === 'LOCKED' ? '🔒 บัญชีถูกระงับสิทธิ์ชั่วคราว' : '🚫 บัญชีไม่อนุญาตให้เข้าใช้งาน',
+      text: `รหัส ${matched.driverId} (${matched.driverName}) ถูกตั้งสถานะเป็น ${acctStatus} จากระบบ ERP ศูนย์ควบคุม กรุณาติดต่อเจ้าหน้าที่ TSM`
+    });
+    return;
+  }
+
+  if (!checkPinForDriver(matched)) {
+    Swal.fire({ icon: 'error', title: 'รหัส PIN 4 หลักไม่ถูกต้อง', text: 'ใช้รหัส 4 ตัวท้ายของเบอร์โทรศัพท์ หรือรหัส PIN ที่ศูนย์ควบคุมกำหนด' });
+    return;
+  }
+
+  // Restore saved signature if previously stored for this driver
+  const savedSigMap = (await TTMK_DB.getKV('driver_signatures')) || {};
+  matched.savedSignature = savedSigMap[matched.driverId] || createSampleSignatureDataUri(matched.driverName);
+
+  await activateDriverSession(matched);
+}
+
+function getDriverModulePermissions() {
+  if (!MobileState.driver) return DEFAULT_DRIVER_APP_PERMS;
+  return Object.assign({}, DEFAULT_DRIVER_APP_PERMS, MobileState.driver.appPermissions || {});
+}
+
+function renderDriverModulePermissionLocks() {
+  const perms = getDriverModulePermissions();
+  const mapBtns = [
+    { id: 'btnLaunchAlc', ok: perms.alcohol, openText: '<i class="fa-solid fa-camera"></i> เริ่มตรวจแอลกอฮอล์และความดัน' },
+    { id: 'btnLaunchTrk', ok: perms.truck, openText: '<i class="fa-solid fa-clipboard-check"></i> เริ่มตรวจสภาพรถบรรทุก 6 ล้อ' },
+    { id: 'btnLaunchMnt', ok: perms.maintenance, openText: '<i class="fa-solid fa-file-invoice-dollar"></i> เปิดใบแจ้งซ่อม / ส่งบิลค่าซ่อม' }
+  ];
+  mapBtns.forEach((b) => {
+    const el = document.getElementById(b.id);
+    if (!el) return;
+    if (b.ok) {
+      el.innerHTML = b.openText;
+      el.style.opacity = '1';
+    } else {
+      el.innerHTML = '<i class="fa-solid fa-lock"></i> ปิดสิทธิ์ใช้งานโดยศูนย์ควบคุม ERP';
+      el.style.opacity = '0.6';
+    }
+  });
+}
+
+function tryOpenPermittedModule(modKey) {
+  const perms = getDriverModulePermissions();
+  if (modKey === 'alcohol') {
+    if (!perms.alcohol) {
+      Swal.fire({ icon: 'warning', title: '🔒 โมดูลนี้ถูกจำกัดสิทธิ์', text: 'เจ้าหน้าที่ ERP ได้ปิดสิทธิ์โมดูลตรวจแอลกอฮอล์สำหรับบัญชีนี้' });
+      return;
+    }
+    if (perms.requireFaceMatch && !MobileState.driver.masterFaceUrl) {
+      Swal.fire({ icon: 'warning', title: 'ยังไม่มีรูปใบหน้าต้นแบบ 1:1', text: 'บัญชีของคุณถูกตั้งค่าบังคับสแกนใบหน้า 1:1 กรุณาให้แอดมินอัปโหลดรูปต้นแบบในหน้า ERP ก่อน' });
+      return;
+    }
+    AlcWizard.open();
+  } else if (modKey === 'truck') {
+    if (!perms.truck) {
+      Swal.fire({ icon: 'warning', title: '🔒 โมดูลนี้ถูกจำกัดสิทธิ์', text: 'เจ้าหน้าที่ ERP ได้ปิดสิทธิ์โมดูลตรวจสภาพรถ 6 ล้อสำหรับบัญชีนี้' });
+      return;
+    }
+    TruckWizard.open();
+  } else if (modKey === 'maintenance') {
+    if (!perms.maintenance) {
+      Swal.fire({ icon: 'warning', title: '🔒 โมดูลนี้ถูกจำกัดสิทธิ์', text: 'เจ้าหน้าที่ ERP ได้ปิดสิทธิ์โมดูลแจ้งซ่อมและส่งบิลสำหรับบัญชีนี้' });
+      return;
+    }
+    MaintWizard.open();
+  }
+}
+
+function trySwitchPermittedTab(tabName) {
+  const perms = getDriverModulePermissions();
+  if (tabName === 'chat' && !perms.chatVoip) {
+    Swal.fire({ icon: 'warning', title: '🔒 ปิดสิทธิ์ห้องแชท & VoIP', text: 'ศูนย์ควบคุม ERP ปิดสิทธิ์การใช้งานแชทและโทรผ่านเน็ตสำหรับบัญชีนี้' });
+    return;
+  }
+  if (tabName === 'reports' && !perms.reportsPdf) {
+    Swal.fire({ icon: 'warning', title: '🔒 ปิดสิทธิ์เมนูรายงาน PDF', text: 'ศูนย์ควบคุม ERP ปิดสิทธิ์การเข้าถึงประวัติรายงานและส่งออก PDF สำหรับบัญชีนี้' });
+    return;
+  }
+  switchBottomTab(tabName);
+}
+
+async function activateDriverSession(driverObj) {
+  MobileState.driver = driverObj;
+  localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(driverObj));
+  await TTMK_DB.setKV('active_session', driverObj);
+
+  document.getElementById('auth-screen').classList.add('hidden');
+  document.getElementById('authenticated-app').classList.remove('hidden');
+
+  await ensureSeedDataForDriver(driverObj);
+  renderDriverHeaderAndProfile();
+  renderDriverModulePermissionLocks();
+  updateHomeReadinessCards();
+  await loadMyReportsUI();
+  await loadAndRenderChat();
+  VoipEngine.initPeerForDriver(driverObj.driverId);
+  await flushOfflineQueue(false);
+}
+
+async function logoutDriverSession() {
+  const res = await Swal.fire({
+    icon: 'question',
+    title: 'ออกจากระบบ?',
+    text: 'ต้องการสลับบัญชีพนักงานขับรถหรือไม่ (ข้อมูลรายงานที่บันทึกไว้ไม่สูญหาย)',
+    showCancelButton: true,
+    confirmButtonText: 'ออกจากระบบ',
+    cancelButtonText: 'ยกเลิก'
+  });
+  if (!res.isConfirmed) return;
+
+  MobileState.driver = null;
+  localStorage.removeItem('TTMK_ACTIVE_DRIVER_SESSION');
+  await TTMK_DB.setKV('active_session', null);
+  document.getElementById('authenticated-app').classList.add('hidden');
+  document.getElementById('auth-screen').classList.remove('hidden');
+}
+
+/* ==========================================================================
+   3. BOTTOM NAVIGATION & PROFILE / HOME RENDERERS
+   ========================================================================== */
+function switchBottomTab(tabName) {
+  MobileState.activeTab = tabName;
+  ['home', 'chat', 'reports', 'profile'].forEach((t) => {
+    const sec = document.getElementById(`tab-view-${t}`);
+    const nav = document.getElementById(`bnav-${t}`);
+    if (sec) sec.classList.toggle('hidden', t !== tabName);
+    if (nav) nav.classList.toggle('active', t === tabName);
+  });
+
+  if (tabName === 'profile' && MobileState.driver) {
+    setTimeout(() => {
+      ESignPad.init('profileMasterSignCanvas', MobileState.driver.savedSignature || '');
+    }, 60);
+  }
+  if (tabName === 'chat') {
+    const box = document.getElementById('chatMessagesBox');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function renderDriverHeaderAndProfile() {
+  const drv = MobileState.driver;
+  if (!drv) return;
+
+  const avatar = drv.masterFaceUrl || createAvatarSvgDataUri(drv.driverId);
+  const fallbackAvatar = createAvatarSvgDataUri(drv.driverId);
+  const homeAv = document.getElementById('homeDriverAvatar');
+  homeAv.onerror = () => { homeAv.onerror = null; homeAv.src = fallbackAvatar; };
+  homeAv.src = avatar;
+  document.getElementById('homeDriverName').textContent = drv.driverName;
+  document.getElementById('homeDriverMeta').textContent = `${drv.driverId} • ทะเบียน ${drv.vehiclePlate}`;
+  document.getElementById('homeFuelBadge').textContent = drv.fuelType === 'EV' ? '⚡ รถไฟฟ้า EV 100%' : '⛽ รถดีเซล ICE';
+
+  // Populate Profile Tab
+  const profAv = document.getElementById('profAvatarImg');
+  profAv.onerror = () => { profAv.onerror = null; profAv.src = fallbackAvatar; };
+  profAv.src = avatar;
+  document.getElementById('profNameText').textContent = drv.driverName;
+  document.getElementById('profIdPhoneText').textContent = `รหัส: ${drv.driverId} • โทร: ${drv.phone}`;
+  document.getElementById('profDeptText').textContent = drv.department || 'แผนกขนส่ง TTMK';
+
+  const plateSel = document.getElementById('profVehicleSelect');
+  if (plateSel) {
+    const allPlates = [...TTMK_FLEET.map((f) => f.plate)];
+    if (!allPlates.includes(drv.vehiclePlate)) allPlates.unshift(drv.vehiclePlate);
+    plateSel.innerHTML = allPlates.map((p) => `<option value="${p}" ${p === drv.vehiclePlate ? 'selected' : ''}>${p}</option>`).join('');
+  }
+}
+
+async function updateAssignedVehiclePlate(newPlate) {
+  if (!MobileState.driver) return;
+  const fleetInfo = TTMK_FLEET.find((f) => f.plate === newPlate);
+  MobileState.driver.vehiclePlate = newPlate;
+  MobileState.driver.fuelType = fleetInfo ? fleetInfo.fuel : (newPlate.includes('EV') ? 'EV' : 'ICE');
+
+  localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(MobileState.driver));
+  await TTMK_DB.setKV('active_session', MobileState.driver);
+  renderDriverHeaderAndProfile();
+
+  Swal.fire({
+    icon: 'success',
+    title: 'อัปเดตทะเบียนรถประจำวันแล้ว',
+    text: `รถปัจจุบัน: ${newPlate} (${MobileState.driver.fuelType})`,
+    timer: 1500,
+    showConfirmButton: false
+  });
+}
+
+async function saveProfileMasterSignature() {
+  if (!MobileState.driver) return;
+  const dataUrl = ESignPad.exportDataUrl('profileMasterSignCanvas');
+  if (!dataUrl) {
+    Swal.fire({ icon: 'warning', title: 'กรุณาใช้นิ้วเซ็นลายเซ็นลงในกรอบก่อนกดบันทึก' });
+    return;
+  }
+
+  MobileState.driver.savedSignature = dataUrl;
+  const savedSigMap = (await TTMK_DB.getKV('driver_signatures')) || {};
+  savedSigMap[MobileState.driver.driverId] = dataUrl;
+  await TTMK_DB.setKV('driver_signatures', savedSigMap);
+  localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(MobileState.driver));
+  await TTMK_DB.setKV('active_session', MobileState.driver);
+
+  Swal.fire({
+    icon: 'success',
+    title: 'บันทึกลายเซ็นมาตรฐานสำเร็จ',
+    text: 'สามารถกดปุ่ม "ดึงลายเซ็นที่บันทึกไว้" ในหน้ารายงานทุกใบได้ทันทีในคลิกเดียว',
+    timer: 2000,
+    showConfirmButton: false
+  });
+}
+
+async function updateHomeReadinessCards() {
+  if (!MobileState.driver) return;
+  const all = await TTMK_DB.getAll('reports');
+  const todayPrefix = formatThaiDateTime(new Date()).split(' ')[0];
+  const myToday = all.filter((r) => r.driverId === MobileState.driver.driverId && String(r.timestampText || '').startsWith(todayPrefix));
+
+  const hasAlc = myToday.some((r) => r.category === 'alcohol');
+  const hasTrk = myToday.some((r) => r.category === 'truck');
+
+  const alcTag = document.getElementById('homeStatusAlc');
+  const trkTag = document.getElementById('homeStatusTrk');
+  if (alcTag) {
+    alcTag.className = 'badge-pill ' + (hasAlc ? 'badge-pass' : 'badge-warn');
+    alcTag.innerHTML = hasAlc ? '<i class="fa-solid fa-check"></i> ตรวจแล้ววันนี้' : '<i class="fa-regular fa-clock"></i> รอตรวจวันนี้';
+  }
+  if (trkTag) {
+    trkTag.className = 'badge-pill ' + (hasTrk ? 'badge-pass' : 'badge-warn');
+    trkTag.innerHTML = hasTrk ? '<i class="fa-solid fa-check"></i> ตรวจรถครบแล้ว' : '<i class="fa-regular fa-clock"></i> รอตรวจก่อนออกรถ';
+  }
+}
+
+async function saveCustomMobileExtGasUrl() {
+  const val = document.getElementById('profMobileGasUrlInput').value.trim();
+  TTMK_CONFIG.GAS_MOBILE_EXT_URL = val;
+  localStorage.setItem('TTMK_MOBILE_EXT_GAS_URL', val);
+  Swal.fire({ icon: 'success', title: 'บันทึก URL เชื่อมต่อแชท/สำรองข้อมูลแล้ว', timer: 1500, showConfirmButton: false });
+}
+
+/* ==========================================================================
+   4. BOOTSTRAP & SERVICE WORKER / OFFLINE EVENT LISTENERS
+   ========================================================================== */
+document.addEventListener('DOMContentLoaded', async () => {
+  applySavedAccessibilityPrefs();
+
+  // Populate Admin Reg Vehicle Dropdown
+  const regPlateSel = document.getElementById('regPlateSelect');
+  if (regPlateSel) {
+    regPlateSel.innerHTML = TTMK_FLEET.map((f) => `<option value="${f.plate}">${f.plate} - ${f.body}</option>`).join('');
+  }
+
+  const extInput = document.getElementById('profMobileGasUrlInput');
+  if (extInput) extInput.value = TTMK_CONFIG.GAS_MOBILE_EXT_URL;
+
+  // Register PWA Service Worker
+  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    MobileState.deferredPwaPrompt = e;
+    const installBtn = document.getElementById('btnInstallPwa');
+    if (installBtn) installBtn.classList.remove('hidden');
+  });
+
+  window.addEventListener('online', async () => {
+    MobileState.isOnline = true;
+    await flushOfflineQueue(true);
+  });
+
+  window.addEventListener('offline', async () => {
+    MobileState.isOnline = false;
+    await refreshOfflineQueueBadge();
+  });
+
+  await refreshOfflineQueueBadge();
+
+  // Sync live drivers from shared Google Sheet in background
+  syncRegisteredDriversFromGoogleSheet().then(() => {
+    const syncInfo = document.getElementById('authSheetSyncBadge');
+    if (syncInfo) {
+      if (MobileState.lastSheetSyncAt && isAppOnline()) {
+        syncInfo.textContent = `✅ เชื่อมฐานข้อมูล พขร. แล้ว (${MobileState.driversList.length} คน)`;
+      } else {
+        syncInfo.textContent = `📴 โหมดออฟไลน์พร้อมใช้งาน (${MobileState.driversList.length} บัญชีในเครื่อง)`;
+      }
+    }
+  });
+
+  // Real-time ERP Live Control listener (instant sync when Admin locks account or toggles module permissions)
+  const handleLiveErpUpdate = async (incomingDrv) => {
+    if (typeof applyLocalErpDriverOverrides === 'function') applyLocalErpDriverOverrides();
+    if (!MobileState.driver) return;
+    const latest = incomingDrv && String(incomingDrv.driverId).toUpperCase() === String(MobileState.driver.driverId).toUpperCase()
+      ? incomingDrv
+      : MobileState.driversList.find((d) => String(d.driverId).toUpperCase() === String(MobileState.driver.driverId).toUpperCase());
+    if (!latest) return;
+
+    if (String(latest.status || 'ACTIVE').toUpperCase() !== 'ACTIVE') {
+      MobileState.driver = null;
+      localStorage.removeItem('TTMK_ACTIVE_DRIVER_SESSION');
+      await TTMK_DB.setKV('active_session', null);
+      document.querySelectorAll('.fullscreen-modal.active').forEach((m) => m.classList.remove('active'));
+      document.getElementById('authenticated-app').classList.add('hidden');
+      document.getElementById('auth-screen').classList.remove('hidden');
+      Swal.fire({
+        icon: 'error',
+        title: '🔒 บัญชีถูกระงับสิทธิ์โดยศูนย์ควบคุม',
+        text: 'ผู้ดูแลระบบ ERP ได้สั่งระงับการใช้งานบัญชีของคุณชั่วคราว'
+      });
+      return;
+    }
+
+    MobileState.driver = Object.assign({}, MobileState.driver, latest);
+    localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(MobileState.driver));
+    await TTMK_DB.setKV('active_session', MobileState.driver);
+    renderDriverHeaderAndProfile();
+    renderDriverModulePermissionLocks();
+  };
+
+  window.addEventListener('message', (ev) => {
+    if (ev.data && ev.data.type === 'TTMK_ERP_SYNC_DRIVER') {
+      handleLiveErpUpdate(ev.data.driver);
+    }
+  });
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === 'TTMK_ERP_DRIVERS_OVERRIDES') {
+      handleLiveErpUpdate(null);
+    }
+  });
+
+  // Restore Persistent Driver Session immediately without re-typing (unless in ERP Preview mode)
+  const urlParams = new URLSearchParams(window.location.search);
+  const erpPreviewId = urlParams.get('erpPreview');
+  if (erpPreviewId) {
+    applyLocalErpDriverOverrides();
+    const pDrv = MobileState.driversList.find((d) => String(d.driverId).toUpperCase() === String(erpPreviewId).toUpperCase());
+    if (pDrv) fillDemoLogin(pDrv.driverId, pDrv.appPin || pDrv.pin || '1234');
+    return;
+  }
+
+  let savedSession = null;
+  try {
+    const raw = localStorage.getItem('TTMK_ACTIVE_DRIVER_SESSION');
+    if (raw) savedSession = JSON.parse(raw);
+    if (!savedSession) savedSession = await TTMK_DB.getKV('active_session');
+  } catch (e) {}
+
+  if (savedSession && savedSession.driverId) {
+    applyLocalErpDriverOverrides();
+    const fresh = MobileState.driversList.find((d) => String(d.driverId).toUpperCase() === String(savedSession.driverId).toUpperCase());
+    const mergedSession = fresh ? Object.assign({}, savedSession, fresh) : savedSession;
+    if (String(mergedSession.status || 'ACTIVE').toUpperCase() === 'ACTIVE') {
+      await activateDriverSession(mergedSession);
+    } else {
+      localStorage.removeItem('TTMK_ACTIVE_DRIVER_SESSION');
+    }
+  }
+});
+
+async function triggerPwaInstall() {
+  if (!MobileState.deferredPwaPrompt) {
+    Swal.fire({
+      icon: 'info',
+      title: 'วิธีติดตั้งแอปลงหน้าจอมือถือ',
+      text: 'บน Android Chrome: กดเมนูมุมขวาบน (⋮) แล้วเลือก "ติดตั้งแอป (Install app)" หรือหุ้มเป็นไฟล์ APK ผ่าน Capacitor ได้ทันที'
+    });
+    return;
+  }
+  MobileState.deferredPwaPrompt.prompt();
+  await MobileState.deferredPwaPrompt.userChoice;
+  MobileState.deferredPwaPrompt = null;
+}

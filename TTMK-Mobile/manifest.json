@@ -1,0 +1,27 @@
+{
+  "name": "TTMK Mobile - Driver Edition (หจก. ทั่วไทยขนส่งมงคล)",
+  "short_name": "TTMK Driver",
+  "description": "แอปพลิเคชันปฏิบัติงานพนักงานขับรถระดับองค์กร หจก. ทั่วไทยขนส่งมงคล (แอลกอฮอล์, ตรวจรถ 6 ล้อ F-CAM-032, แจ้งซ่อม, แชท/โทรศูนย์ และ E-Signature PDF)",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0284c7",
+  "lang": "th-TH",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='38' fill='%230f172a'/%3E%3Crect x='10' y='10' width='172' height='172' rx='30' fill='none' stroke='%230284c7' stroke-width='6'/%3E%3Ctext x='96' y='86' font-family='sans-serif' font-size='44' font-weight='900' fill='%2338bdf8' text-anchor='middle'%3ETTMK%3C/text%3E%3Ctext x='96' y='135' font-family='sans-serif' font-size='26' font-weight='700' fill='%23f59e0b' text-anchor='middle'%3EDRIVER%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%230f172a'/%3E%3Crect x='24' y='24' width='464' height='464' rx='76' fill='none' stroke='%230284c7' stroke-width='14'/%3E%3Ctext x='256' y='235' font-family='sans-serif' font-size='120' font-weight='900' fill='%2338bdf8' text-anchor='middle'%3ETTMK%3C/text%3E%3Ctext x='256' y='355' font-family='sans-serif' font-size='68' font-weight='700' fill='%23f59e0b' text-anchor='middle'%3EDRIVER%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
