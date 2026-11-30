@@ -561,6 +561,24 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
+  // ดึงข้อความห้องแชทระหว่าง พขร. <-> Admin ศูนย์ควบคุม (รองรับ driverId=ALL สำหรับหน้าจอ Admin)
+  if (action === "listChat") {
+    var targetDrvId = (e.parameter.driverId || "ALL").toString().trim();
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      status: "success",
+      messages: getMobileChatMessagesFromSheet(targetDrvId)
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  // ดึงประวัติข้อความขาเข้า-ขาออก LINE OA สำหรับหน้าจอ Admin Control Center
+  if (action === "listLineOaLogs") {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      logs: getLineOaLogsFromSheet()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
     system: "ระบบตรวจวัดแอลกอฮอล์และความพร้อมพนักงาน หจก. ทั่วไทยขนส่งมงคล",
@@ -816,6 +834,50 @@ function doPost(e) {
         success: true,
         valid: isPassValid
       })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 0.6: บันทึกข้อความแชท 1:1 พขร. <-> Admin ลงชีต Mobile_Chat_Logs
+    // -------------------------------------------------------------
+    if (action === "saveChatMessage") {
+      var chatSheet = ss.getSheetByName("Mobile_Chat_Logs");
+      if (!chatSheet) {
+        chatSheet = ss.insertSheet("Mobile_Chat_Logs");
+        chatSheet.appendRow([
+          "Timestamp_Epoch", "DateTime_TH", "Msg_ID", "Driver_ID", "Driver_Name",
+          "Vehicle_Plate", "Sender_Role", "Message_Text", "Drive_Photo_URL"
+        ]);
+        chatSheet.setFrozenRows(1);
+      }
+      var chatPhotoUrl = payload.photoUrl || "";
+      if (chatPhotoUrl && chatPhotoUrl.indexOf("base64,") > -1) {
+        var chatPhotoFile = saveBase64ToDrive(chatPhotoUrl, "CHAT_" + (payload.driverId || "DRV") + "_" + Date.now() + ".jpg", folder);
+        chatPhotoUrl = chatPhotoFile.getUrl();
+      }
+      chatSheet.appendRow([
+        payload.createdAt || Date.now(),
+        payload.timeLabel || Utilities.formatDate(now, "Asia/Bangkok", "dd/MM/yyyy HH:mm:ss"),
+        payload.msgId || ("MSG-" + Date.now()),
+        payload.driverId || "-",
+        payload.senderName || "-",
+        payload.vehiclePlate || "-",
+        payload.sender || "driver",
+        payload.text || "",
+        chatPhotoUrl
+      ]);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        status: "success",
+        photoDriveUrl: chatPhotoUrl
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 0.7: ส่งข้อความ Push / Broadcast ผ่าน LINE OA จากหน้าจอ Admin PC
+    // -------------------------------------------------------------
+    if (action === "sendLineOaPush") {
+      var pushRes = sendLineOaMessageFromAdmin(payload);
+      return ContentService.createTextOutput(JSON.stringify(pushRes)).setMimeType(ContentService.MimeType.JSON);
     }
 
     // -------------------------------------------------------------
@@ -1421,7 +1483,9 @@ function handleLineWebhookEvents(events) {
 
     // เมื่อมีคนพิมพ์ข้อความหาบอต (Message)
     else if (event.type === "message" && event.message && event.message.type === "text") {
-      var userText = (event.message.text || "").trim().toLowerCase();
+      var rawIncomingText = (event.message.text || "").trim();
+      appendLineOaLogRow(source.groupId ? "GROUP" : "USER", targetId, "INCOMING", rawIncomingText, "RECEIVED");
+      var userText = rawIncomingText.toLowerCase();
       if (userText === "id" || userText.indexOf("group") > -1 || userText.indexOf("ไอดี") > -1 || userText.indexOf("รหัส") > -1) {
         replyLineMessage(replyToken, lineChannelToken,
           "📌 รหัสสำหรับรับแจ้งเตือนของคุณ:\n" + targetId + "\n\n" +
@@ -1430,6 +1494,133 @@ function handleLineWebhookEvents(events) {
         );
       }
     }
+  }
+}
+
+function getMobileChatMessagesFromSheet(targetDrvId) {
+  try {
+    var ss = getAppSpreadsheet();
+    var sheet = ss.getSheetByName("Mobile_Chat_Logs");
+    if (!sheet || sheet.getLastRow() <= 1) return [];
+    var rows = sheet.getDataRange().getValues();
+    var cutoff = Date.now() - (180 * 86400 * 1000);
+    var isAll = !targetDrvId || targetDrvId.toUpperCase() === "ALL";
+    var out = [];
+    for (var i = 1; i < rows.length; i++) {
+      var epoch = Number(rows[i][0]) || 0;
+      var dId = String(rows[i][3] || "").trim();
+      if (epoch >= cutoff && (isAll || dId.toUpperCase() === targetDrvId.toUpperCase())) {
+        out.push({
+          createdAt: epoch,
+          timeLabel: String(rows[i][1] || ""),
+          msgId: String(rows[i][2] || ""),
+          driverId: dId,
+          senderName: String(rows[i][4] || ""),
+          vehiclePlate: String(rows[i][5] || ""),
+          sender: String(rows[i][6] || "driver"),
+          text: String(rows[i][7] || ""),
+          photoUrl: String(rows[i][8] || "")
+        });
+      }
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+function appendLineOaLogRow(sourceType, targetId, direction, messageText, statusText) {
+  try {
+    var ss = getAppSpreadsheet();
+    var sheet = ss.getSheetByName("LINE_OA_Logs");
+    if (!sheet) {
+      sheet = ss.insertSheet("LINE_OA_Logs");
+      sheet.appendRow(["Timestamp", "Source_Type", "Target_ID", "Direction", "Message_Text", "Status"]);
+      sheet.setFrozenRows(1);
+    }
+    var ts = Utilities.formatDate(new Date(), "Asia/Bangkok", "dd/MM/yyyy HH:mm:ss");
+    sheet.appendRow([ts, sourceType || "-", targetId || "-", direction || "OUTGOING", messageText || "", statusText || "OK"]);
+  } catch (e) {}
+}
+
+function getLineOaLogsFromSheet() {
+  try {
+    var ss = getAppSpreadsheet();
+    var sheet = ss.getSheetByName("LINE_OA_Logs");
+    if (!sheet || sheet.getLastRow() <= 1) return [];
+    var rows = sheet.getDataRange().getValues();
+    var out = [];
+    var startIdx = Math.max(1, rows.length - 100);
+    for (var i = startIdx; i < rows.length; i++) {
+      out.push({
+        timestamp: String(rows[i][0] || ""),
+        sourceType: String(rows[i][1] || ""),
+        targetId: String(rows[i][2] || ""),
+        direction: String(rows[i][3] || ""),
+        text: String(rows[i][4] || ""),
+        status: String(rows[i][5] || "")
+      });
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+function sendLineOaMessageFromAdmin(payload) {
+  var token = (payload.channelToken || getSystemConfig("LINE_CHANNEL_ACCESS_TOKEN", NOTIFICATION_CONFIG.LINE_CHANNEL_ACCESS_TOKEN) || "").trim();
+  var defaultTarget = (getSystemConfig("LINE_TARGET_ID", NOTIFICATION_CONFIG.LINE_TARGET_ID) || "").trim();
+  var mode = payload.mode || "push"; // "push" | "broadcast"
+  var toId = (payload.targetId || defaultTarget || "").trim();
+  var text = (payload.text || "").toString().trim();
+
+  if (!text) {
+    return { success: false, message: "กรุณาระบุข้อความที่จะส่งเข้า LINE OA" };
+  }
+  if (!token) {
+    appendLineOaLogRow(mode.toUpperCase(), toId || "ALL", "OUTGOING", text, "QUEUED_NO_TOKEN");
+    return {
+      success: false,
+      needsToken: true,
+      message: "ยังไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ในเมนู 9. ตั้งค่า & ผู้ใช้งาน (System_Config)"
+    };
+  }
+
+  var apiUrl = mode === "broadcast"
+    ? "https://api.line.me/v2/bot/message/broadcast"
+    : "https://api.line.me/v2/bot/message/push";
+
+  if (mode !== "broadcast" && !toId) {
+    return {
+      success: false,
+      needsTarget: true,
+      message: "ยังไม่ได้ระบุ LINE_TARGET_ID (User ID หรือ Group ID) หรือเลือกโหมด Broadcast หาผู้ติดตามทั้งหมด"
+    };
+  }
+
+  var bodyObj = mode === "broadcast"
+    ? { messages: [{ type: "text", text: text }] }
+    : { to: toId, messages: [{ type: "text", text: text }] };
+
+  try {
+    var resp = UrlFetchApp.fetch(apiUrl, {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + token },
+      payload: JSON.stringify(bodyObj),
+      muteHttpExceptions: true
+    });
+    var code = resp.getResponseCode();
+    var ok = code >= 200 && code < 300;
+    appendLineOaLogRow(mode.toUpperCase(), mode === "broadcast" ? "BROADCAST_ALL" : toId, "OUTGOING", text, ok ? "SENT" : ("HTTP_" + code));
+    return {
+      success: ok,
+      httpCode: code,
+      message: ok ? "ส่งข้อความผ่าน LINE Official Account สำเร็จแล้ว" : ("LINE API Error (" + code + "): " + resp.getContentText())
+    };
+  } catch (err) {
+    appendLineOaLogRow(mode.toUpperCase(), toId, "OUTGOING", text, "ERROR");
+    return { success: false, message: err.toString() };
   }
 }
 

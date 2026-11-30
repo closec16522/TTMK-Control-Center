@@ -15,7 +15,7 @@ const TTMK_CONFIG = {
   GAS_ALCOHOL_URL: 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec',
   GAS_TRUCK_URL: 'https://script.google.com/macros/s/AKfycbwvZxSw_p62y6ZwegF8iUiEdxyEJrF01yB37AumDHwgLcSFBoRSZUmwgvdtLJ-6hCFE/exec',
   GAS_MAINTENANCE_URL: 'https://script.google.com/macros/s/AKfycbxkyA3Ion2-rStHiNbiRhDGF105yy71O41LKdSH79CXyLw94ukyOoKBRUPj6dYZAmWn/exec',
-  GAS_MOBILE_EXT_URL: localStorage.getItem('TTMK_MOBILE_EXT_GAS_URL') || '',
+  GAS_MOBILE_EXT_URL: localStorage.getItem('TTMK_MOBILE_EXT_GAS_URL') || 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec',
 
   // Shared Google Drive Folders
   DRIVE_FOLDER_ALCOHOL: '1bCPdf6So1ZRz60L_zPFNQo_nEKLleqbS',

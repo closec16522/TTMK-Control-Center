@@ -1471,10 +1471,126 @@ async function shareCurrentReportPdf() {
 }
 
 /* ==========================================================================
-   INTERNAL 1:1 CHAT (Driver <-> Admin & AI Copilot) + 180-DAY ARCHIVE & BACKUP
+   INTERNAL 1:1 CHAT (Driver <-> Admin & AI Copilot) + REAL-TIME BUS & 180-DAY ARCHIVE
    ========================================================================== */
+const MobileChatBus = typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('TTMK_REALTIME_CHAT_BUS')
+  : null;
+
+function publishChatMsgToAdminMirror(msgObj) {
+  try {
+    const raw = localStorage.getItem('TTMK_SHARED_CHAT_MIRROR');
+    const arr = raw ? JSON.parse(raw) : [];
+    if (!arr.some((x) => x.msgId === msgObj.msgId)) {
+      arr.push(msgObj);
+      // Keep mirror compact (latest 250 messages)
+      if (arr.length > 250) arr.splice(0, arr.length - 250);
+      localStorage.setItem('TTMK_SHARED_CHAT_MIRROR', JSON.stringify(arr));
+    }
+  } catch (e) {}
+  if (MobileChatBus) {
+    try { MobileChatBus.postMessage({ type: 'NEW_CHAT_MESSAGE', message: msgObj }); } catch (e) {}
+  }
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'TTMK_CHAT_EVENT', message: msgObj }, '*');
+    }
+  } catch (e) {}
+}
+
+async function ingestIncomingChatForDriver(msgObj) {
+  if (!msgObj || !msgObj.msgId) return;
+  const all = await TTMK_DB.getAll('chat_messages');
+  if (all.some((x) => x.msgId === msgObj.msgId)) return;
+  await TTMK_DB.putItem('chat_messages', msgObj);
+  if (MobileState.driver && String(msgObj.driverId || '').toUpperCase() === String(MobileState.driver.driverId).toUpperCase()) {
+    await loadAndRenderChat();
+  }
+}
+
+if (MobileChatBus) {
+  MobileChatBus.onmessage = (ev) => {
+    if (ev.data && ev.data.type === 'NEW_CHAT_MESSAGE' && ev.data.message) {
+      ingestIncomingChatForDriver(ev.data.message);
+    }
+  };
+}
+
+window.addEventListener('storage', (ev) => {
+  if (ev.key === 'TTMK_SHARED_CHAT_MIRROR' && ev.newValue) {
+    try {
+      const arr = JSON.parse(ev.newValue);
+      const latest = arr[arr.length - 1];
+      if (latest) ingestIncomingChatForDriver(latest);
+    } catch (e) {}
+  }
+});
+
+window.addEventListener('message', (ev) => {
+  if (ev.data && ev.data.type === 'TTMK_ADMIN_CHAT_PUSH' && ev.data.message) {
+    ingestIncomingChatForDriver(ev.data.message);
+  }
+});
+
+async function syncCloudChatMessagesForDriver() {
+  if (!MobileState.driver || !isAppOnline()) return;
+  try {
+    // Fast GViz pull from Mobile_Chat_Logs sheet (works across devices even before GAS redeploy!)
+    const gvizUrl = `https://docs.google.com/spreadsheets/d/${TTMK_CONFIG.SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=Mobile_Chat_Logs`;
+    const resp = await fetch(gvizUrl);
+    if (resp.ok) {
+      const txt = await resp.text();
+      const s = txt.indexOf('{');
+      const e = txt.lastIndexOf('}');
+      if (s >= 0 && e >= 0) {
+        const json = JSON.parse(txt.substring(s, e + 1));
+        const rows = (json.table && json.table.rows) || [];
+        const myId = String(MobileState.driver.driverId).toUpperCase();
+        for (const r of rows) {
+          const c = r.c || [];
+          const v = (i) => (c[i] && c[i].v !== null && c[i].v !== undefined ? String(c[i].v) : '');
+          const dId = v(3).trim().toUpperCase();
+          const msgId = v(2).trim();
+          if (dId === myId && msgId) {
+            await ingestIncomingChatForDriver({
+              createdAt: Number(v(0)) || Date.now(),
+              timeLabel: v(1),
+              msgId,
+              driverId: v(3).trim(),
+              senderName: v(4) || 'ศูนย์ควบคุม TTMK',
+              vehiclePlate: v(5),
+              sender: v(6) || 'admin',
+              text: v(7),
+              photoUrl: v(8)
+            });
+          }
+        }
+      }
+    }
+  } catch (e) {}
+}
+
+setInterval(() => {
+  if (MobileState.driver) syncCloudChatMessagesForDriver();
+}, 9000);
+
 async function loadAndRenderChat() {
   if (!MobileState.driver) return;
+  // Merge any admin replies waiting in localStorage mirror first
+  try {
+    const rawM = localStorage.getItem('TTMK_SHARED_CHAT_MIRROR');
+    if (rawM) {
+      const mirrorList = JSON.parse(rawM);
+      const existing = await TTMK_DB.getAll('chat_messages');
+      const existIds = new Set(existing.map((x) => x.msgId));
+      for (const m of mirrorList) {
+        if (m && m.msgId && !existIds.has(m.msgId) && String(m.driverId || '').toUpperCase() === String(MobileState.driver.driverId).toUpperCase()) {
+          await TTMK_DB.putItem('chat_messages', m);
+        }
+      }
+    }
+  } catch (e) {}
+
   const all = await TTMK_DB.getAll('chat_messages');
   const retentionCutoff = Date.now() - TTMK_CONFIG.CHAT_RETENTION_DAYS * 86400 * 1000;
 
@@ -1540,6 +1656,9 @@ async function sendDriverChatMessage(presetText = null) {
   const drvMsg = {
     msgId: `MSG-${now}-D`,
     driverId: MobileState.driver.driverId,
+    driverName: MobileState.driver.driverName,
+    vehiclePlate: MobileState.driver.vehiclePlate,
+    phone: MobileState.driver.phone || '',
     sender: 'driver',
     senderName: MobileState.driver.driverName,
     text,
@@ -1548,9 +1667,10 @@ async function sendDriverChatMessage(presetText = null) {
     timeLabel: formatThaiDateTime(new Date(now))
   };
   await TTMK_DB.putItem('chat_messages', drvMsg);
+  publishChatMsgToAdminMirror(drvMsg);
   await loadAndRenderChat();
 
-  // Sync chat message to GAS if extension URL configured
+  // Sync chat message to GAS -> Google Sheet (Mobile_Chat_Logs)
   if (TTMK_CONFIG.GAS_MOBILE_EXT_URL) {
     dispatchToGasOrQueue({
       moduleType: 'chat',
@@ -1560,22 +1680,26 @@ async function sendDriverChatMessage(presetText = null) {
     });
   }
 
-  // Instant AI Safety Copilot & Control Center Auto-Acknowledge
-  setTimeout(async () => {
-    const replyNow = Date.now();
-    const botReply = {
-      msgId: `MSG-${replyNow}-A`,
-      driverId: MobileState.driver.driverId,
-      sender: 'admin',
-      senderName: 'ศูนย์ควบคุม TTMK & AI Copilot',
-      text: generateAiCopilotReply(text),
-      photoUrl: '',
-      createdAt: replyNow,
-      timeLabel: formatThaiDateTime(new Date(replyNow))
-    };
-    await TTMK_DB.putItem('chat_messages', botReply);
-    await loadAndRenderChat();
-  }, 550);
+  // Instant AI Safety Copilot Auto-Acknowledge (unless Admin set Human-Only Live Mode in Control Center)
+  if (localStorage.getItem('TTMK_ADMIN_LIVE_CHAT_MODE') !== 'human_only') {
+    setTimeout(async () => {
+      const replyNow = Date.now();
+      const botReply = {
+        msgId: `MSG-${replyNow}-A`,
+        driverId: MobileState.driver.driverId,
+        vehiclePlate: MobileState.driver.vehiclePlate,
+        sender: 'admin',
+        senderName: 'AI Safety Copilot (ศูนย์ควบคุม)',
+        text: generateAiCopilotReply(text),
+        photoUrl: '',
+        createdAt: replyNow,
+        timeLabel: formatThaiDateTime(new Date(replyNow))
+      };
+      await TTMK_DB.putItem('chat_messages', botReply);
+      publishChatMsgToAdminMirror(botReply);
+      await loadAndRenderChat();
+    }, 650);
+  }
 }
 
 async function handleChatGalleryUpload(inputEl) {
@@ -1591,6 +1715,9 @@ async function sendChatPhotoBase64(dataUrl, sizeKB) {
   const msg = {
     msgId: `MSG-PHOTO-${now}`,
     driverId: MobileState.driver.driverId,
+    driverName: MobileState.driver.driverName,
+    vehiclePlate: MobileState.driver.vehiclePlate,
+    phone: MobileState.driver.phone || '',
     sender: 'driver',
     senderName: MobileState.driver.driverName,
     text: `📷 ส่งรูปภาพหน้างาน (${sizeKB} KB • บีบอัดอัตโนมัติ)`,
@@ -1599,6 +1726,7 @@ async function sendChatPhotoBase64(dataUrl, sizeKB) {
     timeLabel: formatThaiDateTime(new Date(now))
   };
   await TTMK_DB.putItem('chat_messages', msg);
+  publishChatMsgToAdminMirror(msg);
   await loadAndRenderChat();
 
   if (TTMK_CONFIG.GAS_MOBILE_EXT_URL) {
@@ -1677,12 +1805,19 @@ const VoipEngine = {
   initPeerForDriver(driverId) {
     if (!window.Peer || this.peer) return;
     const cleanId = driverId.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-    this.peerId = `${TTMK_CONFIG.PEER_PREFIX}${cleanId}-${Math.floor(100 + Math.random() * 899)}`;
+    const deterministicId = `${TTMK_CONFIG.PEER_PREFIX}drv-${cleanId}`;
+    this.peerId = deterministicId;
     try {
       this.peer = new Peer(this.peerId, { debug: 0 });
       this.peer.on('open', (id) => {
         const el = document.getElementById('profilePeerStatus');
         if (el) el.textContent = `พร้อมโทรฟรีผ่านเน็ต (${id})`;
+      });
+      this.peer.on('error', (err) => {
+        if (err && err.type === 'unavailable-id') {
+          this.peerId = `${deterministicId}-${Math.floor(100 + Math.random() * 899)}`;
+          this.peer = new Peer(this.peerId, { debug: 0 });
+        }
       });
       this.peer.on('call', async (incomingCall) => {
         // Auto-handle incoming call from Admin Control Center
@@ -1812,6 +1947,7 @@ const VoipEngine = {
         timeLabel: formatThaiDateTime(new Date(now))
       };
       await TTMK_DB.putItem('chat_messages', callMsg);
+      publishChatMsgToAdminMirror(callMsg);
       await loadAndRenderChat();
     }
   }

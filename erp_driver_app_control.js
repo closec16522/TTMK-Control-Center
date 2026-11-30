@@ -521,6 +521,11 @@
           <td class="py-2.5 px-3 text-center">${renderStatusBadgeHtml(d.status)}</td>
           <td class="py-2.5 px-3 text-right">
             <div class="inline-flex items-center gap-1 justify-end">
+              <button type="button" onclick="if(window.openAdminChatForDriver) openAdminChatForDriver('${esc(d.driverId)}')"
+                      title="เปิดห้องแชท 1:1 คุยกับ พขร. คนนี้ทันที"
+                      class="px-2 py-1 text-[11px] rounded-lg bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 hover:bg-sky-100 font-bold border border-sky-300 dark:border-sky-800 transition inline-flex items-center gap-1">
+                <i class="fa-solid fa-comments"></i> แชท
+              </button>
               <button type="button" onclick="openDriverAppInspectorModal('${esc(d.driverId)}')"
                       title="ควบคุม & จำลองทดสอบ Login แอปของ พขร. คนนี้"
                       class="px-2 py-1 text-[11px] rounded-lg bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 font-bold border border-emerald-300 dark:border-emerald-800 transition inline-flex items-center gap-1">
