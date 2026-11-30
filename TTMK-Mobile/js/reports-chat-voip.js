@@ -243,7 +243,17 @@ const ESignPad = {
     };
 
     const endDraw = () => {
+      if (!state.drawing) return;
       state.drawing = false;
+      // Auto-persist Master Signature immediately when driver finishes drawing on Profile tab!
+      if (canvasId === 'profileMasterSignCanvas' && typeof window.persistMasterSignatureSilently === 'function') {
+        const exported = padExportSafe();
+        if (exported) window.persistMasterSignatureSilently(exported);
+      }
+    };
+
+    const padExportSafe = () => {
+      try { return state.hasInk ? canvas.toDataURL('image/png') : ''; } catch (e) { return ''; }
     };
 
     canvas.onmousedown = startDraw;
@@ -1739,13 +1749,12 @@ async function sendChatPhotoBase64(dataUrl, sizeKB) {
   }
 }
 
-// Automated Monthly Backup to Google Drive (Runs automatically on the 1st of each month or manually)
+// Automated Monthly Backup to Google Drive (Runs silently in background on the 1st of each month)
 async function checkAndRunMonthlyChatDriveBackup(forceManual = false) {
   if (!MobileState.driver) return;
   const now = new Date();
   const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const lastBackupMonth = await TTMK_DB.getKV('last_chat_backup_month');
-  const statusEl = document.getElementById('chatBackupStatusText');
 
   const isFirstOfMonth = now.getDate() === TTMK_CONFIG.BACKUP_DAY_OF_MONTH;
   if ((isFirstOfMonth && lastBackupMonth !== monthKey) || forceManual) {
@@ -1770,22 +1779,6 @@ async function checkAndRunMonthlyChatDriveBackup(forceManual = false) {
 
     await TTMK_DB.setKV('last_chat_backup_month', monthKey);
     await TTMK_DB.setKV('last_chat_backup_time', formatThaiDateTime(now));
-    if (forceManual) {
-      Swal.fire({
-        icon: 'success',
-        title: 'สำรองแชทขึ้น Google Drive สำเร็จ',
-        text: `สำรองประวัติข้อความและรูปภาพ (${myMsgs.length} รายการ) ประจำรอบ ${monthKey} เรียบร้อยแล้ว`,
-        timer: 2200,
-        showConfirmButton: false
-      });
-    }
-  }
-
-  const lastTime = await TTMK_DB.getKV('last_chat_backup_time');
-  if (statusEl) {
-    statusEl.textContent = lastTime
-      ? `สำรอง Google Drive อัตโนมัติทุกวันที่ 1 (ล่าสุด: ${lastTime}) • เก็บย้อนหลัง 6 เดือน`
-      : 'สำรองขึ้น Google Drive อัตโนมัติทุกวันที่ 1 ของเดือน • แสดงย้อนหลังไม่เกิน 6 เดือน (180 วัน)';
   }
 }
 
@@ -1810,8 +1803,7 @@ const VoipEngine = {
     try {
       this.peer = new Peer(this.peerId, { debug: 0 });
       this.peer.on('open', (id) => {
-        const el = document.getElementById('profilePeerStatus');
-        if (el) el.textContent = `พร้อมโทรฟรีผ่านเน็ต (${id})`;
+        this.peerId = id;
       });
       this.peer.on('error', (err) => {
         if (err && err.type === 'unavailable-id') {

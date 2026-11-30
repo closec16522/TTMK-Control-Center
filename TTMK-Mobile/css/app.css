@@ -816,6 +816,98 @@ body[data-theme="night"] .bottom-nav-btn.active {
   padding: 28px 34px;
 }
 
+/* Persistent Signal LED Dot + Clean Home Action Buttons */
+.signal-led-dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25), 0 0 8px #22c55e;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.signal-led-dot.syncing {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28), 0 0 8px #f59e0b;
+  animation: ledPulse 1.2s infinite ease-in-out;
+}
+.signal-led-dot.offline {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+}
+@keyframes ledPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.18); opacity: 0.72; }
+}
+
+.home-clean-tile {
+  width: 100%;
+  min-height: 64px;
+  padding: 0.75rem 0.95rem;
+  border-radius: 1rem;
+  border: 2px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  margin-bottom: 0.65rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+.home-clean-tile:active {
+  transform: scale(0.985);
+}
+.home-tile-icon {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+  flex-shrink: 0;
+}
+
+.cal-grid-7 {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.cal-day-cell {
+  min-height: 54px;
+  border-radius: 0.55rem;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.cal-day-cell.done-all {
+  background: var(--status-pass-bg);
+  border-color: var(--status-pass-border);
+}
+.cal-day-cell.done-partial {
+  background: var(--status-warn-bg);
+  border-color: var(--status-warn-border);
+}
+.cal-day-cell.missed-day {
+  background: var(--status-fail-bg);
+  border-color: var(--status-fail-border);
+}
+.cal-day-cell.selected-day {
+  outline: 2.5px solid var(--brand-primary);
+}
+
 .hidden {
   display: none !important;
 }

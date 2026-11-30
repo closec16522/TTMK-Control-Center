@@ -314,6 +314,46 @@
         </div>
       </div>
 
+      <!-- OTA App Version Control & Live Online Devices Fleet Monitor -->
+      <div class="qa-card" style="border-color:#0284c7;">
+        <div class="qa-title">
+          <span><i class="fa-solid fa-cloud-arrow-up"></i> ศูนย์ควบคุมเวอร์ชันแอปล่าสุด & สถานะแอปมือถือทุกเครื่องที่ออนไลน์</span>
+          <span id="simLatestVerPill" style="background:#16a34a; color:#fff; padding:2px 9px; border-radius:999px; font-size:11.5px;">Latest: v2.4.0</span>
+        </div>
+
+        <div style="display:grid; grid-template-columns:120px 1fr auto auto; gap:8px; margin-bottom:10px; align-items:center;">
+          <input type="text" id="simPublishVerInput" value="2.5.0" placeholder="เช่น 2.5.0"
+                 style="padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#38bdf8; font-weight:800; font-family:monospace;">
+          <input type="text" id="simPublishNotesInput" value="อัปเดตระบบปฏิทินตรวจรถ กราฟความถี่ และเซ็นรับทราบเอกสารคู่ ผขถ."
+                 placeholder="รายละเอียดการอัปเดตฟังก์ชัน / แก้ไข Bug..."
+                 style="padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc; font-size:12.5px;">
+          <button class="sim-btn success" onclick="publishNewAppVersionFromControlCenter()">
+            <i class="fa-solid fa-rocket"></i> ปล่อยอัปเดตใหม่
+          </button>
+          <button class="sim-btn warn" onclick="simulateOutdatedClientVersion()" title="ทดสอบจำลองให้มือถือเป็นเวอร์ชันเก่าเพื่อดู Pop-up แจ้งเตือน Update/ยกเลิก">
+            <i class="fa-solid fa-bell"></i> ทดสอบเด้งเตือนรุ่นเก่า
+          </button>
+        </div>
+
+        <div style="background:#090e1a; border:1px solid #1e293b; border-radius:10px; overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
+            <thead>
+              <tr style="background:#1e293b; color:#bae6fd;">
+                <th style="padding:7px 10px;">สัญญาณ</th>
+                <th style="padding:7px 10px;">พนักงานขับรถ / ทะเบียนรถ</th>
+                <th style="padding:7px 10px;">อุปกรณ์</th>
+                <th style="padding:7px 10px;">เวอร์ชันในเครื่อง</th>
+                <th style="padding:7px 10px;">สถานะเทียบศูนย์ควบคุม</th>
+                <th style="padding:7px 10px;">ออนไลน์ล่าสุด</th>
+              </tr>
+            </thead>
+            <tbody id="simDeviceVersionsTbody">
+              <tr><td colspan="6" style="padding:12px; text-align:center; color:#64748b;">กำลังสแกนเครื่องที่ออนไลน์...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- Quick Jump Shortcuts -->
       <div class="qa-card">
         <div class="qa-title">
@@ -327,7 +367,9 @@
           <button class="sim-btn" onclick="openModuleInSim('trk')">🚛 เปิดโมดูล B (ตรวจรถ 6 ล้อ)</button>
           <button class="sim-btn" onclick="openModuleInSim('mnt')">🔧 เปิดโมดูล C (แจ้งซ่อม VAT 7%)</button>
           <button class="sim-btn" onclick="openTabInSim('chat')">💬 เปิดห้องแชท & VoIP</button>
-          <button class="sim-btn" onclick="openTabInSim('reports')">📄 เปิดรายงาน & เซ็น PDF</button>
+          <button class="sim-btn" onclick="openTabInSim('reports')">📄 เปิดรายงาน/ปฏิทิน/กราฟ</button>
+          <button class="sim-btn" onclick="openPolicyInSim()">📋 เปิดเซ็นรับทราบ (+ผขถ.)</button>
+          <button class="sim-btn" onclick="openEbookInSim()">📖 เปิดอ่านคู่มือ E-Book</button>
         </div>
       </div>
 
@@ -613,6 +655,175 @@
       if (!win.MobileState.driver) quickLoginInSim('0614632533', '2533');
       setTimeout(() => win.switchBottomTab(tab), 250);
     }
+
+    function openPolicyInSim() {
+      const win = frame.contentWindow;
+      if (!win) return;
+      if (!win.MobileState.driver) quickLoginInSim('0614632533', '2533');
+      setTimeout(() => { if (win.PolicyAndEbookHub) win.PolicyAndEbookHub.openPolicyModal(); }, 280);
+    }
+
+    function openEbookInSim() {
+      const win = frame.contentWindow;
+      if (!win) return;
+      if (!win.MobileState.driver) quickLoginInSim('0614632533', '2533');
+      setTimeout(() => { if (win.PolicyAndEbookHub) win.PolicyAndEbookHub.openEbookModal(); }, 280);
+    }
+
+    // =========================================================================
+    // OTA APP VERSION PUBLISHER & FLEET DEVICE VERSION MONITOR
+    // =========================================================================
+    const SIM_SPREADSHEET_ID = '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y';
+    const SIM_GAS_URL = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
+    const simVerBus = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('TTMK_APP_VERSION_BUS') : null;
+
+    function getCurrentLatestControlVersion() {
+      try {
+        const meta = JSON.parse(localStorage.getItem('TTMK_CONTROL_CENTER_RELEASE_META') || '{}');
+        if (meta && meta.version) return meta.version;
+      } catch (e) {}
+      return '2.4.0';
+    }
+
+    function cmpSemverSim(vA, vB) {
+      const p = (v) => String(v || '0.0.0').replace(/^v/i, '').split(/[^0-9]+/).map((n) => parseInt(n, 10) || 0);
+      const a = p(vA), b = p(vB);
+      for (let i = 0; i < 3; i++) {
+        if ((a[i] || 0) < (b[i] || 0)) return -1;
+        if ((a[i] || 0) > (b[i] || 0)) return 1;
+      }
+      return 0;
+    }
+
+    async function publishNewAppVersionFromControlCenter() {
+      const ver = document.getElementById('simPublishVerInput').value.trim().replace(/^v/i, '');
+      const notes = document.getElementById('simPublishNotesInput').value.trim();
+      if (!ver) return;
+
+      const apkFullUrl = window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '') + '/TTMK-Mobile-Driver.apk';
+      const meta = {
+        version: ver,
+        notes: notes || 'อัปเดตฟังก์ชันและแก้ไขข้อผิดพลาด',
+        apkUrl: apkFullUrl,
+        publishedAt: new Date().toLocaleString('th-TH', { hour12: false })
+      };
+
+      localStorage.setItem('TTMK_CONTROL_CENTER_RELEASE_META', JSON.stringify(meta));
+      document.getElementById('simLatestVerPill').textContent = `Latest: v${ver}`;
+      addLog('pass', `[OTA Release] ประกาศเวอร์ชันแอปล่าสุดเป็น v${ver} — สั่งแจ้งเตือนเครื่องรุ่นเก่าให้อัปเดตทันที`);
+
+      if (simVerBus) simVerBus.postMessage({ type: 'NEW_RELEASE_PUBLISHED', release: meta });
+      if (frame.contentWindow) frame.contentWindow.postMessage({ type: 'TTMK_FORCE_CHECK_UPDATE' }, '*');
+
+      fetch(SIM_GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'publishAppRelease', ...meta })
+      }).catch(() => {});
+
+      renderFleetDeviceVersionTable();
+    }
+
+    function simulateOutdatedClientVersion() {
+      const latest = getCurrentLatestControlVersion();
+      localStorage.setItem('TTMK_INSTALLED_APP_VERSION', '2.3.0');
+      addLog('warn', `[Update Test] จำลองให้เครื่องมือถือเป็นเวอร์ชันเก่า (v2.3.0 < ล่าสุด v${latest}) เพื่อทดสอบ Pop-up แจ้งเตือนอัปเดต`);
+      if (frame.contentWindow && frame.contentWindow.AppVersionUpdater) {
+        frame.contentWindow.AppVersionUpdater.sendDeviceHeartbeat('2.3.0');
+        frame.contentWindow.AppVersionUpdater.checkAndPromptUpdate(false);
+      }
+      renderFleetDeviceVersionTable();
+    }
+
+    async function syncCloudDeviceHeartbeats() {
+      try {
+        const resp = await fetch(`https://docs.google.com/spreadsheets/d/${SIM_SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=Mobile_Device_Heartbeats`);
+        if (resp.ok) {
+          const txt = await resp.text();
+          const s = txt.indexOf('{'), e = txt.lastIndexOf('}');
+          if (s >= 0 && e >= 0) {
+            const rows = (JSON.parse(txt.slice(s, e + 1)).table?.rows) || [];
+            const localMap = JSON.parse(localStorage.getItem('TTMK_DEVICE_HEARTBEATS_MAP') || '{}');
+            rows.forEach((r) => {
+              const c = r.c || [];
+              const v = (i) => (c[i] && c[i].v !== null && c[i].v !== undefined ? String(c[i].v) : '');
+              const k = v(0).trim();
+              if (!k || k.toLowerCase() === 'device_key') return;
+              const cloudEpoch = Number(v(6)) || 0;
+              if (!localMap[k] || cloudEpoch >= (localMap[k].lastSeenEpoch || 0)) {
+                localMap[k] = {
+                  deviceKey: k,
+                  driverId: v(1),
+                  driverName: v(2),
+                  vehiclePlate: v(3),
+                  appVersion: v(4),
+                  platformLabel: v(5),
+                  lastSeenEpoch: cloudEpoch,
+                  lastSeenTH: v(7)
+                };
+              }
+            });
+            localStorage.setItem('TTMK_DEVICE_HEARTBEATS_MAP', JSON.stringify(localMap));
+          }
+        }
+      } catch (e) {}
+      renderFleetDeviceVersionTable();
+    }
+
+    function renderFleetDeviceVersionTable() {
+      const latest = getCurrentLatestControlVersion();
+      const pill = document.getElementById('simLatestVerPill');
+      if (pill) pill.textContent = `Latest: v${latest}`;
+
+      const tbody = document.getElementById('simDeviceVersionsTbody');
+      if (!tbody) return;
+      let map = {};
+      try { map = JSON.parse(localStorage.getItem('TTMK_DEVICE_HEARTBEATS_MAP') || '{}'); } catch (e) {}
+      const list = Object.values(map).sort((a, b) => (b.lastSeenEpoch || 0) - (a.lastSeenEpoch || 0));
+
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="padding:12px; text-align:center; color:#64748b;">ยังไม่มีเครื่องรายงานสถานะเข้ามา</td></tr>';
+        return;
+      }
+
+      const now = Date.now();
+      tbody.innerHTML = list.map((dev) => {
+        const isLive = now - (dev.lastSeenEpoch || 0) < 120000; // active within 2 mins
+        const outdated = cmpSemverSim(dev.appVersion, latest) < 0;
+        return `
+          <tr style="border-top:1px solid #1e293b;">
+            <td style="padding:7px 10px;">
+              <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${isLive ? '#22c55e' : '#64748b'};margin-right:5px;"></span>
+              <span style="color:${isLive ? '#4ade80' : '#94a3b8'}; font-weight:700;">${isLive ? 'ออนไลน์' : 'พักหน้าจอ'}</span>
+            </td>
+            <td style="padding:7px 10px; font-weight:700;">${dev.driverName || '-'} ${dev.driverId && dev.driverId !== '-' ? `(${dev.driverId} • ${dev.vehiclePlate || '-'})` : ''}</td>
+            <td style="padding:7px 10px; color:#cbd5e1;">${dev.platformLabel || 'Mobile'}</td>
+            <td style="padding:7px 10px; font-family:monospace; font-weight:800; color:#38bdf8;">v${dev.appVersion || '-'}</td>
+            <td style="padding:7px 10px;">
+              ${outdated
+                ? `<span style="padding:2px 8px; border-radius:999px; background:rgba(245,158,11,0.2); color:#fbbf24; font-weight:800;">⚠️ เวอร์ชันเก่า (รออัปเป็น v${latest})</span>`
+                : `<span style="padding:2px 8px; border-radius:999px; background:rgba(34,197,94,0.2); color:#4ade80; font-weight:800;">✓ เวอร์ชันล่าสุด</span>`}
+            </td>
+            <td style="padding:7px 10px; color:#94a3b8; font-size:11px;">${dev.lastSeenTH || '-'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    if (simVerBus) {
+      simVerBus.onmessage = () => renderFleetDeviceVersionTable();
+    }
+    window.addEventListener('message', (ev) => {
+      if (ev.data && ev.data.type === 'TTMK_DEVICE_HEARTBEAT') {
+        renderFleetDeviceVersionTable();
+      }
+      // Forward chat & doc ack events to parent Control Center if embedded
+      if (ev.data && (ev.data.type === 'TTMK_CHAT_EVENT' || ev.data.type === 'TTMK_DOC_ACK_EVENT') && window.parent && window.parent !== window) {
+        window.parent.postMessage(ev.data, '*');
+      }
+    });
+    setInterval(syncCloudDeviceHeartbeats, 10000);
+    setTimeout(syncCloudDeviceHeartbeats, 800);
 
     // Automated Layout, Overflow, Broken Image & Touch Target Auditor
     function auditCurrentDomAndLayout() {

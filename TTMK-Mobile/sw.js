@@ -2,7 +2,7 @@
  * TTMK Mobile - Driver Edition Service Worker (PWA Offline Shell & Asset Cache)
  * หจก. ทั่วไทยขนส่งมงคล
  */
-const CACHE_NAME = 'ttmk-driver-mobile-v1.0.0';
+const CACHE_NAME = 'ttmk-driver-mobile-v2.4.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const APP_SHELL = [
   './js/config-and-db.js',
   './js/modules-wizard.js',
   './js/reports-chat-voip.js',
+  './js/driver-history-docs-ebook.js',
   './js/app-main.js'
 ];
 

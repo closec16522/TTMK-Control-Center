@@ -781,6 +781,11 @@ const TruckWizard = {
       const img = document.getElementById('adminMasterPreview');
       img.src = snap.dataUrl;
       img.classList.remove('hidden');
+    } else if (targetKey === 'profileSelfPhoto') {
+      if (MobileState.driver) {
+        MobileState.driver.masterFaceUrl = snap.dataUrl;
+        if (typeof renderDriverHeaderAndProfile === 'function') renderDriverHeaderAndProfile();
+      }
     } else if (targetKey === 'chatLivePhoto') {
       if (typeof sendChatPhotoBase64 === 'function') {
         sendChatPhotoBase64(snap.dataUrl, snap.sizeKB);

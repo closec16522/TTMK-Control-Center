@@ -426,6 +426,13 @@
         <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-[#06C755]/15 text-[#06C755] font-mono font-extrabold">LINE</span>
       </button>
 
+      <!-- 8.3 Admin Policy Documents, Safety E-Book & Driver/Assistant Sign Matrix -->
+      <button onclick="switchTab('admin-docs')" id="nav-admin-docs" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-book-open-reader w-4 text-center mr-2 text-purple-500 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">8.3 เอกสาร/E-Book & รับทราบ</span>
+        <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-600 dark:text-purple-400 font-mono font-extrabold">SIGN</span>
+      </button>
+
       <!-- 9. ตั้งค่า & ผู้ใช้งาน -->
       <button onclick="switchTab('settings')" id="nav-settings" class="sidebar-item">
         <i class="fa-solid fa-sliders w-5 text-center mr-2 text-slate-500"></i>
@@ -2749,6 +2756,13 @@
       </section>
 
       <!-- ============================================================== -->
+      <!-- TAB 7.3: Admin Policy Docs, Safety E-Books & Sign Matrix       -->
+      <!-- ============================================================== -->
+      <section id="tab-admin-docs" class="tab-content space-y-3">
+        <div id="adminDocsEbookMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
       <!-- TAB 8: ตั้งค่า & ผู้ใช้งาน (System_Config)                      -->
       <!-- ============================================================== -->
       <section id="tab-settings" class="tab-content space-y-5">
@@ -4576,8 +4590,9 @@
       'route-planning': 'ระบบวางแผนการเดินรถ & จุดพักรถบรรทุกตามกฎหมาย (Route & Trip Planning)',
       dispatch: 'ปฏิทินจัดคิวและกระจายเที่ยววิ่ง (Visual Dispatch Calendar)',
       driver: 'Mobile Driver App Simulator (POD สำหรับคนขับ)',
-      'mobile-simulator': 'TTMK Mobile — Phone Simulator & Bug/Error Inspector',
+      'mobile-simulator': 'TTMK Mobile — Phone Simulator, OTA App Version & Bug Inspector',
       'admin-chat': 'ศูนย์แชทพนักงานขับรถ 1:1, โทร VoIP & LINE Official Account (Admin PC Console)',
+      'admin-docs': 'จัดการเอกสารนโยบาย, คู่มือ E-Book & ตรวจสอบสถานะการเซ็นรับทราบ (พขร. / ผขถ.)',
       settings: 'การตั้งค่าระบบและคีย์ความปลอดภัย (System_Config)'
     };
 
@@ -12044,6 +12059,7 @@ function closeRoutePlanPrintModal() {
   </script>
   <script src="./erp_driver_app_control.js"></script>
   <script src="./admin_chat_and_line_oa.js"></script>
+  <script src="./admin_docs_ebook_center.js"></script>
 
 </body>
 </html>

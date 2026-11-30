@@ -881,6 +881,135 @@ function doPost(e) {
     }
 
     // -------------------------------------------------------------
+    // ACTION 0.8: อัปโหลดเอกสารนโยบาย / คู่มือ E-Book จากศูนย์ควบคุม (Company_Documents)
+    // -------------------------------------------------------------
+    if (action === "saveCompanyDoc" || action === "deleteCompanyDoc") {
+      var docSheet = ss.getSheetByName("Company_Documents");
+      if (!docSheet) {
+        docSheet = ss.insertSheet("Company_Documents");
+        docSheet.appendRow(["Doc_ID", "Doc_Type", "Title", "Category", "Published_At", "Body_JSON", "Attachment_URL", "Status"]);
+        docSheet.setFrozenRows(1);
+      }
+      var docId = (payload.docId || ("DOC-" + Date.now())).toString().trim();
+      var attachUrl = payload.attachmentUrl || "";
+      if (payload.attachmentBase64 && payload.attachmentBase64.indexOf("base64,") > -1) {
+        var extName = payload.attachmentFileName || (docId + ".pdf");
+        var partsAtt = payload.attachmentBase64.split("base64,");
+        var mimeMatch = partsAtt[0].match(/:(.*?);/);
+        var mimeT = mimeMatch ? mimeMatch[1] : "application/pdf";
+        var attBlob = Utilities.newBlob(Utilities.base64Decode(partsAtt[1]), mimeT, "DOC_" + extName);
+        var attFile = folder.createFile(attBlob);
+        try { attFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+        attachUrl = attFile.getUrl();
+      }
+      var dRows = docSheet.getDataRange().getValues();
+      var foundDocRow = -1;
+      for (var dr = 1; dr < dRows.length; dr++) {
+        if (String(dRows[dr][0]).trim() === docId) { foundDocRow = dr + 1; break; }
+      }
+      var statusVal = action === "deleteCompanyDoc" ? "DELETED" : "ACTIVE";
+      var bodyJson = JSON.stringify(payload.docType === "ebook" ? (payload.pages || []) : (payload.content || []));
+      var rowArr = [docId, payload.docType || "policy", payload.title || "-", payload.category || "ประกาศ", payload.publishedAt || Utilities.formatDate(now, "Asia/Bangkok", "dd/MM/yyyy"), bodyJson, attachUrl, statusVal];
+      if (foundDocRow > 0) {
+        docSheet.getRange(foundDocRow, 1, 1, rowArr.length).setValues([rowArr]);
+      } else {
+        docSheet.appendRow(rowArr);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true, docId: docId, attachmentUrl: attachUrl })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 0.9: บันทึกการลงชื่อรับทราบเอกสารของ พขร. และ ผขถ. (Document_Acknowledgments)
+    // -------------------------------------------------------------
+    if (action === "saveDocAck") {
+      var ackSheet = ss.getSheetByName("Document_Acknowledgments");
+      if (!ackSheet) {
+        ackSheet = ss.insertSheet("Document_Acknowledgments");
+        ackSheet.appendRow([
+          "Ack_ID", "Doc_ID", "Driver_ID", "Driver_Name", "Vehicle_Plate",
+          "Acknowledged_At", "Driver_Signature_URL", "Has_Assistant", "Assistant_Name", "Assistant_Signature_URL"
+        ]);
+        ackSheet.setFrozenRows(1);
+      }
+      var drvSigUrl = payload.driverSignatureDataUrl || "";
+      var astSigUrl = payload.assistantSignatureDataUrl || "";
+      ackSheet.appendRow([
+        payload.ackId || ("ACK-" + Date.now()),
+        payload.docId || "-",
+        payload.driverId || "-",
+        payload.driverName || "-",
+        payload.vehiclePlate || "-",
+        payload.acknowledgedAt || Utilities.formatDate(now, "Asia/Bangkok", "dd/MM/yyyy HH:mm:ss"),
+        drvSigUrl,
+        payload.hasAssistant ? "YES" : "NO",
+        payload.assistantName || "-",
+        astSigUrl
+      ]);
+      return ContentService.createTextOutput(JSON.stringify({ success: true })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 0.10: ศูนย์ควบคุมประกาศเวอร์ชันแอปล่าสุด (App_Version_Control)
+    // -------------------------------------------------------------
+    if (action === "publishAppRelease") {
+      var verSheet = ss.getSheetByName("App_Version_Control");
+      if (!verSheet) {
+        verSheet = ss.insertSheet("App_Version_Control");
+        verSheet.appendRow(["Latest_Version", "Release_Notes", "APK_Download_URL", "Published_At", "Published_Epoch"]);
+        verSheet.setFrozenRows(1);
+      }
+      var pubStr = Utilities.formatDate(now, "Asia/Bangkok", "dd/MM/yyyy HH:mm:ss");
+      var verRow = [
+        (payload.version || "2.4.0").toString().trim(),
+        (payload.notes || "ปรับปรุงประสิทธิภาพและแก้ไขข้อผิดพลาด").toString().trim(),
+        (payload.apkUrl || "").toString().trim(),
+        pubStr,
+        Date.now()
+      ];
+      if (verSheet.getLastRow() >= 2) {
+        verSheet.getRange(2, 1, 1, 5).setValues([verRow]);
+      } else {
+        verSheet.appendRow(verRow);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true, version: verRow[0], publishedAt: pubStr })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 0.11: มือถือคนขับรายงานสถานะออนไลน์และเวอร์ชันแอป (Mobile_Device_Heartbeats)
+    // -------------------------------------------------------------
+    if (action === "saveAppHeartbeat") {
+      var hbSheet = ss.getSheetByName("Mobile_Device_Heartbeats");
+      if (!hbSheet) {
+        hbSheet = ss.insertSheet("Mobile_Device_Heartbeats");
+        hbSheet.appendRow(["Device_Key", "Driver_ID", "Driver_Name", "Vehicle_Plate", "App_Version", "Platform_Label", "Last_Seen_Epoch", "Last_Seen_TH"]);
+        hbSheet.setFrozenRows(1);
+      }
+      var devKey = (payload.deviceKey || payload.driverId || "UNKNOWN").toString().trim();
+      var hbRows = hbSheet.getDataRange().getValues();
+      var targetHbRow = -1;
+      for (var hr = 1; hr < hbRows.length; hr++) {
+        if (String(hbRows[hr][0]).trim() === devKey) { targetHbRow = hr + 1; break; }
+      }
+      var seenStr = Utilities.formatDate(now, "Asia/Bangkok", "dd/MM/yyyy HH:mm:ss");
+      var hbArr = [
+        devKey,
+        payload.driverId || "-",
+        payload.driverName || "ยังไม่ล็อกอิน",
+        payload.vehiclePlate || "-",
+        payload.appVersion || "2.4.0",
+        payload.platformLabel || "Mobile App",
+        Date.now(),
+        seenStr
+      ];
+      if (targetHbRow > 0) {
+        hbSheet.getRange(targetHbRow, 1, 1, hbArr.length).setValues([hbArr]);
+      } else {
+        hbSheet.appendRow(hbArr);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
     // ACTION 1: ลงทะเบียนพนักงานใหม่ / อัปเดตรูปหน้าต้นแบบ (Register Master Face)
     // -------------------------------------------------------------
     if (action === "registerDriver") {

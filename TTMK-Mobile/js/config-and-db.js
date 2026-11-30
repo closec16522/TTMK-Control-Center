@@ -6,7 +6,7 @@
  */
 
 const TTMK_CONFIG = {
-  APP_VERSION: '1.0.0-Enterprise',
+  APP_VERSION: '2.4.0',
   COMPANY_NAME: 'หจก. ทั่วไทยขนส่งมงคล',
   COMPANY_SUB: 'TTMK Logistics & TSM Safety Enterprise',
   SPREADSHEET_ID: '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y',
@@ -497,36 +497,27 @@ async function ensureSeedDataForDriver(driver) {
     }
   }
 
-  // Ensure initial welcome messages in 1:1 Control Center Chat
+  // Ensure clean single welcome message in 1:1 Control Center Chat (no technical backup clutter)
   const allMsgs = await TTMK_DB.getAll('chat_messages');
-  const myMsgs = allMsgs.filter((m) => m.driverId === driver.driverId);
+  // Auto-clean legacy technical MSG-WELCOME-2 if present from earlier sessions
+  for (const oldM of allMsgs) {
+    if (String(oldM.msgId || '').startsWith('MSG-WELCOME-2-')) {
+      await TTMK_DB.deleteItem('chat_messages', oldM.msgId);
+    }
+  }
+  const myMsgs = allMsgs.filter((m) => m.driverId === driver.driverId && !String(m.msgId || '').startsWith('MSG-WELCOME-2-'));
   if (myMsgs.length === 0) {
     const now = Date.now();
-    const welcomeMsgs = [
-      {
-        msgId: `MSG-WELCOME-1-${driver.driverId}`,
-        driverId: driver.driverId,
-        sender: 'admin',
-        senderName: 'ศูนย์ควบคุม TTMK & AI Safety Copilot',
-        text: `สวัสดีครับคุณ ${driver.driverName} (${driver.driverId}) 👋 ยินดีต้อนรับสู่ห้องแชทตรงศูนย์ควบคุม TTMK (1:1 เฉพาะคุณกับแอดมิน/AI ไร้โควตาข้อความ)`,
-        photoUrl: '',
-        createdAt: now - 600000,
-        timeLabel: formatThaiDateTime(new Date(now - 600000))
-      },
-      {
-        msgId: `MSG-WELCOME-2-${driver.driverId}`,
-        driverId: driver.driverId,
-        sender: 'admin',
-        senderName: 'ระบบสำรองข้อมูลอัตโนมัติ (Data Policy)',
-        text: '📌 นโยบายข้อมูล: ข้อความและรูปภาพในห้องแชทจะถูกสำรองขึ้น Google Drive อัตโนมัติทุกวันที่ 1 ของเดือน และแสดงย้อนหลังในแอปไม่เกิน 6 เดือน (180 วัน)',
-        photoUrl: '',
-        createdAt: now - 540000,
-        timeLabel: formatThaiDateTime(new Date(now - 540000))
-      }
-    ];
-    for (const m of welcomeMsgs) {
-      await TTMK_DB.putItem('chat_messages', m);
-    }
+    await TTMK_DB.putItem('chat_messages', {
+      msgId: `MSG-WELCOME-1-${driver.driverId}`,
+      driverId: driver.driverId,
+      sender: 'admin',
+      senderName: 'ศูนย์ควบคุมการเดินรถ TTMK',
+      text: `สวัสดีครับคุณ ${driver.driverName} 👋 ติดต่อแจ้งงาน ส่งรูปหน้างาน หรือกดปุ่มโทรฟรีหาศูนย์ควบคุมได้ที่นี่ตลอด 24 ชม. ครับ`,
+      photoUrl: '',
+      createdAt: now - 60000,
+      timeLabel: formatThaiDateTime(new Date(now - 60000))
+    });
   }
 }
 
@@ -827,17 +818,19 @@ async function refreshOfflineQueueBadge() {
   const homeBanner = document.getElementById('offlineQueueBanner');
   const countSpan = document.getElementById('offlineQueueCount');
 
+  // Show minimal glowing LED signal dot instead of technical connection text
   if (pill) {
     if (!isAppOnline()) {
-      pill.className = 'badge-pill badge-warn';
-      pill.innerHTML = `<i class="fa-solid fa-plane"></i> ออฟไลน์ (${queue.length})`;
+      pill.className = 'signal-led-dot offline';
+      pill.title = `โหมดอับสัญญาณ (รอส่ง ${queue.length} รายการ)`;
     } else if (queue.length > 0) {
-      pill.className = 'badge-pill badge-warn';
-      pill.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> รอซิงก์ ${queue.length}`;
+      pill.className = 'signal-led-dot syncing';
+      pill.title = `กำลังซิงก์ข้อมูลค้าง ${queue.length} รายการ`;
     } else {
-      pill.className = 'badge-pill badge-pass';
-      pill.innerHTML = `<i class="fa-solid fa-circle-check"></i> ออนไลน์`;
+      pill.className = 'signal-led-dot';
+      pill.title = 'สัญญาณเชื่อมต่อปกติ';
     }
+    pill.innerHTML = '';
   }
 
   if (homeBanner && countSpan) {

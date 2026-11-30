@@ -241,12 +241,57 @@ async function handleDriverLoginSubmit(e) {
     return;
   }
 
-  // Restore saved signature if previously stored for this driver
-  const savedSigMap = (await TTMK_DB.getKV('driver_signatures')) || {};
-  matched.savedSignature = savedSigMap[matched.driverId] || createSampleSignatureDataUri(matched.driverName);
+  // Restore real saved signature without overwriting it with a sample on revisit
+  const realSig = await resolveSavedSignatureForDriver(matched.driverId);
+  matched.savedSignature = realSig || matched.savedSignature || createSampleSignatureDataUri(matched.driverName);
 
   await activateDriverSession(matched);
 }
+
+function getLocalPersistentSigMap() {
+  try {
+    return JSON.parse(localStorage.getItem('TTMK_PERSISTENT_SIGNATURES_V2') || '{}');
+  } catch (e) {
+    return {};
+  }
+}
+
+async function resolveSavedSignatureForDriver(driverId) {
+  const key = String(driverId || '').toUpperCase();
+  const localMap = getLocalPersistentSigMap();
+  if (localMap[key]) return localMap[key];
+  const idbMap = (await TTMK_DB.getKV('driver_signatures')) || {};
+  if (idbMap[driverId] || idbMap[key]) {
+    const sig = idbMap[driverId] || idbMap[key];
+    localMap[key] = sig;
+    localStorage.setItem('TTMK_PERSISTENT_SIGNATURES_V2', JSON.stringify(localMap));
+    return sig;
+  }
+  return '';
+}
+
+window.persistMasterSignatureSilently = async function (dataUrl) {
+  if (!MobileState.driver || !dataUrl) return;
+  const key = String(MobileState.driver.driverId || '').toUpperCase();
+  MobileState.driver.savedSignature = dataUrl;
+  const localMap = getLocalPersistentSigMap();
+  localMap[key] = dataUrl;
+  localStorage.setItem('TTMK_PERSISTENT_SIGNATURES_V2', JSON.stringify(localMap));
+
+  const savedSigMap = (await TTMK_DB.getKV('driver_signatures')) || {};
+  savedSigMap[MobileState.driver.driverId] = dataUrl;
+  savedSigMap[key] = dataUrl;
+  await TTMK_DB.setKV('driver_signatures', savedSigMap);
+
+  localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(MobileState.driver));
+  await TTMK_DB.setKV('active_session', MobileState.driver);
+
+  const badge = document.getElementById('profSigSavedStatusBadge');
+  if (badge) {
+    badge.className = 'badge-pill badge-pass';
+    badge.innerHTML = '<i class="fa-solid fa-check"></i> จำลายเซ็นแล้ว';
+  }
+};
 
 function getDriverModulePermissions() {
   if (!MobileState.driver) return DEFAULT_DRIVER_APP_PERMS;
@@ -255,21 +300,14 @@ function getDriverModulePermissions() {
 
 function renderDriverModulePermissionLocks() {
   const perms = getDriverModulePermissions();
-  const mapBtns = [
-    { id: 'btnLaunchAlc', ok: perms.alcohol, openText: '<i class="fa-solid fa-camera"></i> เริ่มตรวจแอลกอฮอล์และความดัน' },
-    { id: 'btnLaunchTrk', ok: perms.truck, openText: '<i class="fa-solid fa-clipboard-check"></i> เริ่มตรวจสภาพรถบรรทุก 6 ล้อ' },
-    { id: 'btnLaunchMnt', ok: perms.maintenance, openText: '<i class="fa-solid fa-file-invoice-dollar"></i> เปิดใบแจ้งซ่อม / ส่งบิลค่าซ่อม' }
+  const checks = [
+    { id: 'btnLaunchAlc', ok: perms.alcohol },
+    { id: 'btnLaunchTrk', ok: perms.truck },
+    { id: 'btnLaunchMnt', ok: perms.maintenance }
   ];
-  mapBtns.forEach((b) => {
+  checks.forEach((b) => {
     const el = document.getElementById(b.id);
-    if (!el) return;
-    if (b.ok) {
-      el.innerHTML = b.openText;
-      el.style.opacity = '1';
-    } else {
-      el.innerHTML = '<i class="fa-solid fa-lock"></i> ปิดสิทธิ์ใช้งานโดยศูนย์ควบคุม ERP';
-      el.style.opacity = '0.6';
-    }
+    if (el) el.style.opacity = b.ok ? '1' : '0.55';
   });
 }
 
@@ -318,6 +356,14 @@ async function activateDriverSession(driverObj) {
     const normPh = normalizeThaiPhone(driverObj.phone);
     if (normPh.startsWith('0')) driverObj.phone = normPh;
   }
+  // Always ensure real persistent signature is attached and never reset
+  const persistedSig = await resolveSavedSignatureForDriver(driverObj.driverId);
+  if (persistedSig) {
+    driverObj.savedSignature = persistedSig;
+  } else if (!driverObj.savedSignature) {
+    driverObj.savedSignature = createSampleSignatureDataUri(driverObj.driverName);
+  }
+
   MobileState.driver = driverObj;
   localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(driverObj));
   await TTMK_DB.setKV('active_session', driverObj);
@@ -330,6 +376,16 @@ async function activateDriverSession(driverObj) {
   renderDriverModulePermissionLocks();
   updateHomeReadinessCards();
   await loadMyReportsUI();
+  if (typeof DriverHistoryAnalytics !== 'undefined') {
+    DriverHistoryAnalytics.initControlsAndSync();
+  }
+  if (typeof PolicyAndEbookHub !== 'undefined') {
+    PolicyAndEbookHub.initAndRefreshHomeBadges();
+  }
+  if (typeof AppVersionUpdater !== 'undefined') {
+    AppVersionUpdater.sendDeviceHeartbeat();
+    AppVersionUpdater.checkAndPromptUpdate(false);
+  }
   await loadAndRenderChat();
   VoipEngine.initPeerForDriver(driverObj.driverId);
   await flushOfflineQueue(false);
@@ -339,7 +395,7 @@ async function logoutDriverSession() {
   const res = await Swal.fire({
     icon: 'question',
     title: 'ออกจากระบบ?',
-    text: 'ต้องการสลับบัญชีพนักงานขับรถหรือไม่ (ข้อมูลรายงานที่บันทึกไว้ไม่สูญหาย)',
+    text: 'ต้องการสลับบัญชีพนักงานขับรถหรือไม่ (ข้อมูลรายงานและลายเซ็นที่บันทึกไว้ไม่สูญหาย)',
     showCancelButton: true,
     confirmButtonText: 'ออกจากระบบ',
     cancelButtonText: 'ยกเลิก'
@@ -354,7 +410,7 @@ async function logoutDriverSession() {
 }
 
 /* ==========================================================================
-   3. BOTTOM NAVIGATION & PROFILE / HOME RENDERERS
+   3. BOTTOM NAVIGATION & PROFILE SELF-EDITOR / PERSISTENT MASTER SIGNATURE
    ========================================================================== */
 function switchBottomTab(tabName) {
   MobileState.activeTab = tabName;
@@ -366,9 +422,15 @@ function switchBottomTab(tabName) {
   });
 
   if (tabName === 'profile' && MobileState.driver) {
-    setTimeout(() => {
-      ESignPad.init('profileMasterSignCanvas', MobileState.driver.savedSignature || '');
+    renderDriverHeaderAndProfile();
+    setTimeout(async () => {
+      const realSig = (await resolveSavedSignatureForDriver(MobileState.driver.driverId)) || MobileState.driver.savedSignature || '';
+      MobileState.driver.savedSignature = realSig;
+      ESignPad.init('profileMasterSignCanvas', realSig);
     }, 60);
+  }
+  if (tabName === 'reports' && typeof DriverHistoryAnalytics !== 'undefined') {
+    DriverHistoryAnalytics.renderActiveView();
   }
   if (tabName === 'chat') {
     const box = document.getElementById('chatMessagesBox');
@@ -384,26 +446,124 @@ function renderDriverHeaderAndProfile() {
   const avatar = drv.masterFaceUrl || createAvatarSvgDataUri(drv.driverId);
   const fallbackAvatar = createAvatarSvgDataUri(drv.driverId);
   const homeAv = document.getElementById('homeDriverAvatar');
-  homeAv.onerror = () => { homeAv.onerror = null; homeAv.src = fallbackAvatar; };
-  homeAv.src = avatar;
+  if (homeAv) {
+    homeAv.onerror = () => { homeAv.onerror = null; homeAv.src = fallbackAvatar; };
+    homeAv.src = avatar;
+  }
   document.getElementById('homeDriverName').textContent = drv.driverName;
   document.getElementById('homeDriverMeta').textContent = `${drv.driverId} • ทะเบียน ${drv.vehiclePlate}`;
-  document.getElementById('homeFuelBadge').textContent = drv.fuelType === 'EV' ? '⚡ รถไฟฟ้า EV 100%' : '⛽ รถดีเซล ICE';
+  document.getElementById('homeFuelBadge').textContent = drv.fuelType === 'EV' ? '⚡ EV 100%' : '⛽ ดีเซล';
 
-  // Populate Profile Tab
+  // Populate Profile Tab Header & Editable Form
   const profAv = document.getElementById('profAvatarImg');
-  profAv.onerror = () => { profAv.onerror = null; profAv.src = fallbackAvatar; };
-  profAv.src = avatar;
+  if (profAv) {
+    profAv.onerror = () => { profAv.onerror = null; profAv.src = fallbackAvatar; };
+    profAv.src = avatar;
+  }
   document.getElementById('profNameText').textContent = drv.driverName;
-  document.getElementById('profIdPhoneText').textContent = `รหัส: ${drv.driverId} • โทร: ${drv.phone}`;
+  document.getElementById('profIdPhoneText').textContent = `รหัส: ${drv.driverId} • โทร: ${drv.phone || '-'}`;
   document.getElementById('profDeptText').textContent = drv.department || 'แผนกขนส่ง TTMK';
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val ?? '';
+  };
+  setVal('profEditNameInput', drv.driverName || '');
+  setVal('profEditPhoneInput', drv.phone || '');
+  setVal('profEditPinInput', drv.appPin || drv.pin || (drv.phone ? String(drv.phone).slice(-4) : '1234'));
+  setVal('profEditEmailInput', drv.email || '');
+  setVal('profEditAssistantInput', drv.assistantName || localStorage.getItem('TTMK_ASSISTANT_NAME_' + drv.driverId) || '');
 
   const plateSel = document.getElementById('profVehicleSelect');
   if (plateSel) {
     const allPlates = [...TTMK_FLEET.map((f) => f.plate)];
-    if (!allPlates.includes(drv.vehiclePlate)) allPlates.unshift(drv.vehiclePlate);
+    if (drv.vehiclePlate && !allPlates.includes(drv.vehiclePlate)) allPlates.unshift(drv.vehiclePlate);
     plateSel.innerHTML = allPlates.map((p) => `<option value="${p}" ${p === drv.vehiclePlate ? 'selected' : ''}>${p}</option>`).join('');
   }
+}
+
+async function saveDriverSelfEditedProfile() {
+  if (!MobileState.driver) return;
+  const newName = document.getElementById('profEditNameInput').value.trim();
+  const rawPhone = document.getElementById('profEditPhoneInput').value.trim();
+  const newPin = document.getElementById('profEditPinInput').value.trim();
+  const newEmail = document.getElementById('profEditEmailInput').value.trim();
+  const newPlate = document.getElementById('profVehicleSelect').value;
+  const assistantName = document.getElementById('profEditAssistantInput').value.trim();
+
+  if (!newName) {
+    Swal.fire({ icon: 'warning', title: 'กรุณาระบุชื่อ-นามสกุล' });
+    return;
+  }
+  if (rawPhone && !rawPhone.startsWith('0')) {
+    Swal.fire({ icon: 'warning', title: 'กรุณาใส่เลข 0 นำหน้าเบอร์โทร', text: 'เบอร์โทรศัพท์ต้องขึ้นต้นด้วยเลข 0 ครบ 10 หลัก (เช่น 0812345678)' });
+    return;
+  }
+  const cleanPhone = normalizeThaiPhone(rawPhone);
+  if (cleanPhone.length < 9) {
+    Swal.fire({ icon: 'warning', title: 'เบอร์โทรศัพท์ไม่ถูกต้อง', text: 'กรุณากรอกเบอร์โทรศัพท์ 10 หลัก' });
+    return;
+  }
+  if (!/^\d{4}$/.test(newPin)) {
+    Swal.fire({ icon: 'warning', title: 'รหัส PIN ต้องเป็นตัวเลข 4 หลัก' });
+    return;
+  }
+
+  const fleetInfo = TTMK_FLEET.find((f) => f.plate === newPlate);
+  const drv = MobileState.driver;
+  drv.driverName = newName;
+  drv.phone = cleanPhone;
+  drv.pin = newPin;
+  drv.appPin = newPin;
+  drv.email = newEmail || drv.email || '';
+  drv.vehiclePlate = newPlate;
+  drv.fuelType = fleetInfo ? fleetInfo.fuel : (newPlate.includes('EV') ? 'EV' : 'ICE');
+  drv.assistantName = assistantName;
+
+  localStorage.setItem('TTMK_ASSISTANT_NAME_' + drv.driverId, assistantName);
+  localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(drv));
+  await TTMK_DB.setKV('active_session', drv);
+
+  // Update driversList & ERP shared overrides so next login immediately uses new Phone/PIN/Name
+  const idx = (MobileState.driversList || []).findIndex((x) => String(x.driverId).toUpperCase() === String(drv.driverId).toUpperCase());
+  if (idx >= 0) MobileState.driversList[idx] = Object.assign({}, MobileState.driversList[idx], drv);
+  await TTMK_DB.setKV('drivers_cache', MobileState.driversList);
+
+  try {
+    const ov = JSON.parse(localStorage.getItem('TTMK_ERP_DRIVERS_OVERRIDES') || '{}');
+    ov[String(drv.driverId).toUpperCase()] = Object.assign({}, ov[String(drv.driverId).toUpperCase()] || {}, drv);
+    localStorage.setItem('TTMK_ERP_DRIVERS_OVERRIDES', JSON.stringify(ov));
+  } catch (e) {}
+
+  renderDriverHeaderAndProfile();
+
+  // Sync updated profile back to Registered_Drivers on Google Sheets in background
+  if (isAppOnline()) {
+    fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'registerDriver',
+        driverId: drv.driverId,
+        driverName: drv.driverName,
+        email: drv.email,
+        phone: drv.phone,
+        vehiclePlate: drv.vehiclePlate,
+        department: drv.department || 'แผนกขนส่ง',
+        status: drv.status || 'ACTIVE',
+        appPin: newPin,
+        masterFaceImageBase64: (drv.masterFaceUrl && drv.masterFaceUrl.startsWith('data:image/jpeg')) ? drv.masterFaceUrl : ''
+      })
+    }).catch(() => {});
+  }
+
+  Swal.fire({
+    icon: 'success',
+    title: 'บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว',
+    text: 'อัปเดตข้อมูลคนขับ ทะเบียนรถ และซิงก์เข้าระบบศูนย์ควบคุมแล้ว',
+    timer: 1800,
+    showConfirmButton: false
+  });
 }
 
 async function updateAssignedVehiclePlate(newPlate) {
@@ -411,18 +571,27 @@ async function updateAssignedVehiclePlate(newPlate) {
   const fleetInfo = TTMK_FLEET.find((f) => f.plate === newPlate);
   MobileState.driver.vehiclePlate = newPlate;
   MobileState.driver.fuelType = fleetInfo ? fleetInfo.fuel : (newPlate.includes('EV') ? 'EV' : 'ICE');
-
   localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(MobileState.driver));
   await TTMK_DB.setKV('active_session', MobileState.driver);
   renderDriverHeaderAndProfile();
+}
 
-  Swal.fire({
-    icon: 'success',
-    title: 'อัปเดตทะเบียนรถประจำวันแล้ว',
-    text: `รถปัจจุบัน: ${newPlate} (${MobileState.driver.fuelType})`,
-    timer: 1500,
-    showConfirmButton: false
+async function clearAndRedrawMasterSignature() {
+  const res = await Swal.fire({
+    icon: 'question',
+    title: 'ล้างลายเซ็นเพื่อเซ็นใหม่?',
+    text: 'ต้องการล้างลายเซ็นเดิมแล้วใช้นิ้ววาดลายเซ็นใหม่ใช่หรือไม่',
+    showCancelButton: true,
+    confirmButtonText: 'ล้างเพื่อเซ็นใหม่',
+    cancelButtonText: 'ยกเลิก'
   });
+  if (!res.isConfirmed) return;
+  ESignPad.clear('profileMasterSignCanvas');
+  const badge = document.getElementById('profSigSavedStatusBadge');
+  if (badge) {
+    badge.className = 'badge-pill badge-warn';
+    badge.textContent = 'กรุณาเซ็นใหม่แล้วกดบันทึก';
+  }
 }
 
 async function saveProfileMasterSignature() {
@@ -433,17 +602,12 @@ async function saveProfileMasterSignature() {
     return;
   }
 
-  MobileState.driver.savedSignature = dataUrl;
-  const savedSigMap = (await TTMK_DB.getKV('driver_signatures')) || {};
-  savedSigMap[MobileState.driver.driverId] = dataUrl;
-  await TTMK_DB.setKV('driver_signatures', savedSigMap);
-  localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(MobileState.driver));
-  await TTMK_DB.setKV('active_session', MobileState.driver);
+  await window.persistMasterSignatureSilently(dataUrl);
 
   Swal.fire({
     icon: 'success',
-    title: 'บันทึกลายเซ็นมาตรฐานสำเร็จ',
-    text: 'สามารถกดปุ่ม "ดึงลายเซ็นที่บันทึกไว้" ในหน้ารายงานทุกใบได้ทันทีในคลิกเดียว',
+    title: 'บันทึกลายเซ็นประจำตัวถาวรแล้ว',
+    text: 'ระบบจำลายเซ็นนี้ไว้ตลอด ไม่ต้องเซ็นใหม่เมื่อเข้าหน้านี้ และกดดึงไปประทับในใบงานได้ทุกหน้า',
     timer: 2000,
     showConfirmButton: false
   });
@@ -453,7 +617,10 @@ async function updateHomeReadinessCards() {
   if (!MobileState.driver) return;
   const all = await TTMK_DB.getAll('reports');
   const todayPrefix = formatThaiDateTime(new Date()).split(' ')[0];
-  const myToday = all.filter((r) => r.driverId === MobileState.driver.driverId && String(r.timestampText || '').startsWith(todayPrefix));
+  const myToday = all.filter((r) =>
+    String(r.driverId || '').toUpperCase() === String(MobileState.driver.driverId || '').toUpperCase() &&
+    String(r.timestampText || '').startsWith(todayPrefix)
+  );
 
   const hasAlc = myToday.some((r) => r.category === 'alcohol');
   const hasTrk = myToday.some((r) => r.category === 'truck');
@@ -462,19 +629,12 @@ async function updateHomeReadinessCards() {
   const trkTag = document.getElementById('homeStatusTrk');
   if (alcTag) {
     alcTag.className = 'badge-pill ' + (hasAlc ? 'badge-pass' : 'badge-warn');
-    alcTag.innerHTML = hasAlc ? '<i class="fa-solid fa-check"></i> ตรวจแล้ววันนี้' : '<i class="fa-regular fa-clock"></i> รอตรวจวันนี้';
+    alcTag.innerHTML = hasAlc ? '<i class="fa-solid fa-check"></i> ตรวจแล้ววันนี้' : 'รอตรวจวันนี้';
   }
   if (trkTag) {
     trkTag.className = 'badge-pill ' + (hasTrk ? 'badge-pass' : 'badge-warn');
-    trkTag.innerHTML = hasTrk ? '<i class="fa-solid fa-check"></i> ตรวจรถครบแล้ว' : '<i class="fa-regular fa-clock"></i> รอตรวจก่อนออกรถ';
+    trkTag.innerHTML = hasTrk ? '<i class="fa-solid fa-check"></i> ตรวจรถครบแล้ว' : 'รอตรวจก่อนออกรถ';
   }
-}
-
-async function saveCustomMobileExtGasUrl() {
-  const val = document.getElementById('profMobileGasUrlInput').value.trim();
-  TTMK_CONFIG.GAS_MOBILE_EXT_URL = val;
-  localStorage.setItem('TTMK_MOBILE_EXT_GAS_URL', val);
-  Swal.fire({ icon: 'success', title: 'บันทึก URL เชื่อมต่อแชท/สำรองข้อมูลแล้ว', timer: 1500, showConfirmButton: false });
 }
 
 /* ==========================================================================
@@ -488,9 +648,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (regPlateSel) {
     regPlateSel.innerHTML = TTMK_FLEET.map((f) => `<option value="${f.plate}">${f.plate} - ${f.body}</option>`).join('');
   }
-
-  const extInput = document.getElementById('profMobileGasUrlInput');
-  if (extInput) extInput.value = TTMK_CONFIG.GAS_MOBILE_EXT_URL;
 
   // Register PWA Service Worker
   if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
