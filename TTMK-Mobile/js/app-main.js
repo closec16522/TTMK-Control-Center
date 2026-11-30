@@ -53,9 +53,48 @@ function setFontScale(scaleStr) {
 /* ==========================================================================
    2. UNIFIED DRIVER AUTH & PERSISTENT SESSION
    ========================================================================== */
+function checkPhoneLeadingZeroRule(rawVal) {
+  const trimmed = String(rawVal || '').trim();
+  if (!trimmed) return { isPhone: false, missingZero: false, suggestedPhone: '' };
+  if (trimmed.includes('@') || /[a-zA-Zก-๙]/.test(trimmed)) {
+    return { isPhone: false, missingZero: false, suggestedPhone: '' };
+  }
+  // Allow exact non-phone numeric Driver_ID (e.g., '1234567' in Registered_Drivers)
+  const isExactDriverId = (MobileState.driversList || []).some(
+    (d) => String(d.driverId || '').trim() === trimmed && !trimmed.startsWith('0') && trimmed.replace(/\D/g, '').length < 9
+  );
+  if (isExactDriverId) {
+    return { isPhone: false, missingZero: false, suggestedPhone: '' };
+  }
+  if (/^[\d\s\-+()]+$/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, '');
+    if (!trimmed.startsWith('0')) {
+      const norm = normalizeThaiPhone(trimmed);
+      const suggested = norm.startsWith('0') ? norm : ('0' + digits);
+      return { isPhone: true, missingZero: true, suggestedPhone: suggested };
+    }
+    return { isPhone: true, missingZero: false, suggestedPhone: normalizeThaiPhone(trimmed) };
+  }
+  return { isPhone: false, missingZero: false, suggestedPhone: '' };
+}
+
+function applySuggestedLeadingZeroPhone(suggestedPhone) {
+  const inp = document.getElementById('loginIdOrPhoneInput');
+  if (!inp) return;
+  inp.value = suggestedPhone;
+  previewRecognizedDriverOnInput(suggestedPhone);
+  inp.focus();
+}
+
 function fillDemoLogin(idOrPhone, pin) {
-  document.getElementById('loginIdOrPhoneInput').value = idOrPhone;
+  let loginVal = String(idOrPhone || '').trim();
+  const rule = checkPhoneLeadingZeroRule(loginVal);
+  if (rule.isPhone && rule.missingZero && rule.suggestedPhone) {
+    loginVal = rule.suggestedPhone;
+  }
+  document.getElementById('loginIdOrPhoneInput').value = loginVal;
   document.getElementById('loginPinInput').value = pin;
+  previewRecognizedDriverOnInput(loginVal);
 }
 
 function previewRecognizedDriverOnInput(rawVal) {
@@ -68,6 +107,20 @@ function previewRecognizedDriverOnInput(rawVal) {
   }
 
   if (typeof applyLocalErpDriverOverrides === 'function') applyLocalErpDriverOverrides();
+
+  const zeroRule = checkPhoneLeadingZeroRule(trimmed);
+  if (zeroRule.isPhone && zeroRule.missingZero) {
+    hintEl.classList.remove('hidden');
+    hintEl.className = 'badge-pill badge-warn';
+    hintEl.style.display = 'flex';
+    hintEl.style.cursor = 'pointer';
+    hintEl.onclick = () => applySuggestedLeadingZeroPhone(zeroRule.suggestedPhone);
+    hintEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> ต้องใส่เลข 0 นำหน้าทุกครั้ง — แตะเพื่อแก้เป็น <strong>${zeroRule.suggestedPhone}</strong>`;
+    return;
+  }
+  hintEl.onclick = null;
+  hintEl.style.cursor = 'default';
+
   const candidates = findCandidateDriversForLogin(trimmed);
   hintEl.classList.remove('hidden');
 
@@ -77,13 +130,13 @@ function previewRecognizedDriverOnInput(rawVal) {
     const fmtPh = normPh.length === 10 ? `${normPh.slice(0, 3)}-${normPh.slice(3, 6)}-${normPh.slice(6)}` : (d.phone || '-');
     hintEl.className = 'badge-pill badge-pass';
     hintEl.style.display = 'flex';
-    hintEl.innerHTML = `<i class="fa-solid fa-user-check"></i> พบข้อมูล: ${d.driverName} (${d.driverId}) • เบอร์ระบบ ${fmtPh}`;
+    hintEl.innerHTML = `<i class="fa-solid fa-user-check"></i> พบข้อมูล: ${d.driverName} (${d.driverId}) • เบอร์ ${fmtPh}`;
   } else {
     const asPhone = normalizeThaiPhone(trimmed);
-    if (asPhone.length === 10) {
+    if (trimmed.startsWith('0') && asPhone.length === 10) {
       hintEl.className = 'badge-pill badge-warn';
       hintEl.style.display = 'flex';
-      hintEl.innerHTML = `<i class="fa-solid fa-phone"></i> แปลงเบอร์มาตรฐาน: ${asPhone.slice(0, 3)}-${asPhone.slice(3, 6)}-${asPhone.slice(6)} (ไม่พบในรายชื่อ)`;
+      hintEl.innerHTML = `<i class="fa-solid fa-phone"></i> เบอร์โทร: ${asPhone.slice(0, 3)}-${asPhone.slice(3, 6)}-${asPhone.slice(6)} (ไม่พบในรายชื่อ)`;
     } else {
       hintEl.classList.add('hidden');
     }
@@ -93,23 +146,26 @@ function previewRecognizedDriverOnInput(rawVal) {
 function findCandidateDriversForLogin(rawUser) {
   const trimmed = String(rawUser || '').trim();
   if (!trimmed) return [];
+
+  // Enforce leading 0 rule whenever logging in via phone number
+  const zeroRule = checkPhoneLeadingZeroRule(trimmed);
+  if (zeroRule.isPhone && zeroRule.missingZero) {
+    return [];
+  }
+
   const cleanUpper = trimmed.toUpperCase();
   const normId = typeof normalizeDriverIdInput === 'function' ? normalizeDriverIdInput(trimmed) : cleanUpper;
-  const cleanPhone = normalizeThaiPhone(trimmed);
-  const rawDigitsOnly = trimmed.replace(/[^0-9]/g, '');
+  const cleanPhone = trimmed.startsWith('0') ? normalizeThaiPhone(trimmed) : '';
   const lowerEmail = trimmed.toLowerCase();
 
   return (MobileState.driversList || []).filter((d) => {
     const dIdUpper = String(d.driverId || '').trim().toUpperCase();
     // 1. Match Driver ID (exact or normalized e.g. drv1 -> DRV-001)
     if (dIdUpper === cleanUpper || dIdUpper === normId) return true;
-    // 2. Match Canonical 10-digit Thai Phone (handles 614632533, 061-463-2533, +66614632533, 061 463 2533)
+    // 2. Match 0-prefixed 10-digit Thai Phone against normalized Sheet phone (even if Sheet dropped 0)
     const drvPhoneNorm = normalizeThaiPhone(d.phone || '');
-    if (cleanPhone.length >= 9 && drvPhoneNorm && drvPhoneNorm === cleanPhone) return true;
-    // 3. Fallback raw digit suffix match (last 9 digits match regardless of prefix)
-    const drvDigits = String(d.phone || '').replace(/[^0-9]/g, '');
-    if (rawDigitsOnly.length >= 9 && drvDigits.length >= 9 && drvDigits.slice(-9) === rawDigitsOnly.slice(-9)) return true;
-    // 4. Fallback Email match (for drivers whose phone in Google Sheets is blank)
+    if (cleanPhone.startsWith('0') && cleanPhone.length >= 9 && drvPhoneNorm && drvPhoneNorm === cleanPhone) return true;
+    // 3. Fallback Email match (for drivers whose phone in Google Sheets is blank)
     if (lowerEmail.includes('@') && String(d.email || '').trim().toLowerCase() === lowerEmail) return true;
     return false;
   });
@@ -124,8 +180,25 @@ async function handleDriverLoginSubmit(e) {
   const rawUser = document.getElementById('loginIdOrPhoneInput').value.trim();
   const rawPin = document.getElementById('loginPinInput').value.trim();
 
+  // Enforce leading '0' every single time when logging in by phone number
+  const zeroRule = checkPhoneLeadingZeroRule(rawUser);
+  if (zeroRule.isPhone && zeroRule.missingZero) {
+    const fixRes = await Swal.fire({
+      icon: 'warning',
+      title: 'กรุณาใส่เลข 0 นำหน้าทุกครั้ง',
+      text: `การเข้าสู่ระบบด้วยเบอร์โทรศัพท์ ต้องพิมพ์เลข 0 นำหน้าให้ครบ 10 หลักเสมอ (เช่น ${zeroRule.suggestedPhone})`,
+      showCancelButton: true,
+      confirmButtonText: `เติม 0 นำหน้า (${zeroRule.suggestedPhone})`,
+      cancelButtonText: 'แก้ไขเอง'
+    });
+    if (fixRes.isConfirmed && zeroRule.suggestedPhone) {
+      applySuggestedLeadingZeroPhone(zeroRule.suggestedPhone);
+    }
+    return;
+  }
+
   if (!rawUser || rawPin.length !== 4) {
-    Swal.fire({ icon: 'warning', title: 'กรุณากรอกข้อมูลให้ครบ', text: 'ระบุรหัสพนักงาน เบอร์โทรศัพท์ (มีขีดหรือไม่มี 0 นำหน้าก็ได้) หรืออีเมล คู่กับรหัส PIN 4 หลัก' });
+    Swal.fire({ icon: 'warning', title: 'กรุณากรอกข้อมูลให้ครบ', text: 'ระบุเบอร์โทรศัพท์ (มี 0 นำหน้าครบ 10 หลัก) หรือรหัสพนักงาน คู่กับรหัส PIN 4 หลัก' });
     return;
   }
 
@@ -241,6 +314,10 @@ function trySwitchPermittedTab(tabName) {
 }
 
 async function activateDriverSession(driverObj) {
+  if (driverObj && driverObj.phone) {
+    const normPh = normalizeThaiPhone(driverObj.phone);
+    if (normPh.startsWith('0')) driverObj.phone = normPh;
+  }
   MobileState.driver = driverObj;
   localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(driverObj));
   await TTMK_DB.setKV('active_session', driverObj);

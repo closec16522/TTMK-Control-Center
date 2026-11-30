@@ -317,9 +317,9 @@
           <span><i class="fa-solid fa-bolt"></i> ปุ่มลัดเปิดข้ามไปยังหน้าต่างๆ ทันที</span>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
-          <button class="sim-btn" onclick="quickLoginInSim('614632533','2533')">⚡ ล็อกอินเบอร์ 9 หลัก (วิทวัส DRV-001)</button>
-          <button class="sim-btn" onclick="quickLoginInSim('091-2755269','5269')">📞 ล็อกอินเบอร์มีขีด (สุรชัย DRV-007)</button>
-          <button class="sim-btn" onclick="quickLoginInSim('DRV-999','5963')">⛽ ล็อกอินรหัส พขร. (ทวีศักดิ์ DRV-999)</button>
+          <button class="sim-btn" onclick="quickLoginInSim('0614632533','2533')">⚡ ล็อกอิน 0614632533 (วิทวัส DRV-001)</button>
+          <button class="sim-btn" onclick="quickLoginInSim('091-2755269','5269')">📞 ล็อกอิน 091-2755269 (สุรชัย DRV-007)</button>
+          <button class="sim-btn" onclick="quickLoginInSim('0623285963','5963')">⛽ ล็อกอิน 0623285963 (ทวีศักดิ์ DRV-999)</button>
           <button class="sim-btn" onclick="openModuleInSim('alc')">🍺 เปิดโมดูล A (แอลกอฮอล์)</button>
           <button class="sim-btn" onclick="openModuleInSim('trk')">🚛 เปิดโมดูล B (ตรวจรถ 6 ล้อ)</button>
           <button class="sim-btn" onclick="openModuleInSim('mnt')">🔧 เปิดโมดูล C (แจ้งซ่อม VAT 7%)</button>
@@ -596,7 +596,7 @@
     function openModuleInSim(mod) {
       const win = frame.contentWindow;
       if (!win) return;
-      if (!win.MobileState.driver) quickLoginInSim('614632533', '2533');
+      if (!win.MobileState.driver) quickLoginInSim('0614632533', '2533');
       setTimeout(() => {
         if (mod === 'alc') win.AlcWizard.open();
         if (mod === 'trk') win.TruckWizard.open();
@@ -607,7 +607,7 @@
     function openTabInSim(tab) {
       const win = frame.contentWindow;
       if (!win) return;
-      if (!win.MobileState.driver) quickLoginInSim('614632533', '2533');
+      if (!win.MobileState.driver) quickLoginInSim('0614632533', '2533');
       setTimeout(() => win.switchBottomTab(tab), 250);
     }
 
@@ -655,12 +655,18 @@
 
       addLog('info', '=== เริ่มรันชุดทดสอบอัตโนมัติ (Full E2E Smoke Test) ===');
 
-      // 1. Login test (including 9-digit normalized phone check against live Google Sheet)
-      win.fillDemoLogin('614632533', '2533'); // Intentionally omitting leading 0 to test normalization!
+      // 1. Login test: enforce leading 0 rule & verify 0-prefixed phone matches Sheet
+      if (typeof win.checkPhoneLeadingZeroRule === 'function') {
+        const missingCheck = win.checkPhoneLeadingZeroRule('614632533');
+        if (missingCheck.missingZero && missingCheck.suggestedPhone === '0614632533') {
+          addLog('pass', '[Rule Check] บล็อกเบอร์ที่ไม่มี 0 นำหน้า (614632533) และบังคับเป็น 0614632533 สำเร็จ');
+        }
+      }
+      win.fillDemoLogin('0614632533', '2533');
       await win.handleDriverLoginSubmit();
       await sleep(350);
       if (win.MobileState.driver && win.MobileState.driver.driverId) {
-        addLog('pass', `[Test 1/7] ล็อกอินด้วยเบอร์ 9 หลัก (614632533) สำเร็จ -> ${win.MobileState.driver.driverName} (${win.MobileState.driver.driverId})`);
+        addLog('pass', `[Test 1/7] ล็อกอินด้วยเบอร์มี 0 นำหน้า (0614632533) สำเร็จ -> ${win.MobileState.driver.driverName} (${win.MobileState.driver.driverId})`);
       } else {
         addLog('err', '[Test 1/7] ล็อกอินไม่สำเร็จ');
         return;

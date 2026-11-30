@@ -1328,7 +1328,7 @@
       title: 'จัดระเบียบเบอร์โทรศัพท์สำเร็จ!',
       html: `<div class="text-xs text-slate-600 space-y-1">
         <div>${esc(sheetMsg)}</div>
-        <div class="text-emerald-700 font-bold">คนขับสามารถพิมพ์เบอร์แบบมีขีด ไม่มีขีด หรือไม่มี 0 นำหน้า เพื่อ Login เข้าแอปได้ทุกรูปแบบ</div>
+        <div class="text-emerald-700 font-bold">ตอน Login เข้าแอป คนขับใช้เบอร์โทรที่มี 0 นำหน้าครบ 10 หลัก (เช่น 0614632533) ได้ตรงกันทุกคน</div>
       </div>`
     });
   };
@@ -1343,7 +1343,7 @@
       '-------------------------',
       `👤 พนักงานขับรถ: ${drv.driverName}`,
       `🆔 รหัสพนักงาน: ${drv.driverId}`,
-      `📞 เบอร์โทรที่ใช้ล็อกอิน: ${drv.phone ? normalizePhone10(drv.phone) : '-'}`,
+      `📞 เบอร์โทรที่ใช้ล็อกอิน (มี 0 นำหน้า): ${drv.phone ? normalizePhone10(drv.phone) : '-'}`,
       `🔑 รหัส PIN 4 หลัก: ${drv.appPin || '1234'}`,
       `🚚 รถประจำตัว: ${drv.vehiclePlate || '-'}`,
       `📲 ลิงก์เปิดแอป: ${appUrl}`
