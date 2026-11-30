@@ -742,8 +742,13 @@ async function dispatchToGasOrQueue({ moduleType, endpointUrl, payload, localRep
 
     if (localReport) {
       localReport.synced = true;
-      if (data && (data.pdfUrl || data.reportCardUrl || data.billUrl)) {
-        localReport.driveUrl = data.pdfUrl || data.reportCardUrl || data.billUrl;
+      if (data) {
+        if (data.pdfUrl || data.reportCardUrl || data.reportPhotoUrl || data.billUrl) {
+          localReport.driveUrl = data.pdfUrl || data.reportCardUrl || data.reportPhotoUrl || data.billUrl;
+        }
+        if (data.monthlyPdfUrl && String(data.monthlyPdfUrl).startsWith('http')) {
+          localReport.monthlyPdfUrl = data.monthlyPdfUrl;
+        }
       }
       await TTMK_DB.putItem('reports', localReport);
     }

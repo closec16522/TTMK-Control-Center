@@ -815,6 +815,21 @@
         </div>
       </div>
 
+      <!-- Accordion 5: Live Official A4 Report Preview & Non-Blank PDF Audit -->
+      <div class="ent-accordion open">
+        <button type="button" class="ent-accordion-header" onclick="this.parentElement.classList.toggle('open')">
+          <span>5. ตัวอย่างหน้าเอกสาร PDF จริง & ตรวจกระดาษเปล่า</span>
+          <i class="fa-solid fa-chevron-down ent-accordion-icon"></i>
+        </button>
+        <div class="ent-accordion-body">
+          <div id="repPdfAuditBadge" class="badge-pill badge-pass hidden" style="margin-bottom:0.55rem; width:100%; justify-content:center;"></div>
+          <div style="border:2px solid var(--border-strong); border-radius:0.65rem; overflow:hidden; background:#cbd5e1; padding:0.35rem;">
+            <img id="repPdfPreviewImg" src="" alt="ตัวอย่างหน้าเอกสาร A4" class="hidden" style="width:100%; height:auto; display:block; border-radius:0.35rem; box-shadow:0 4px 12px rgba(0,0,0,0.18);">
+          </div>
+          <div id="repDriveLinksBox" style="display:grid; gap:0.45rem; margin-top:0.55rem;"></div>
+        </div>
+      </div>
+
       <!-- Corporate PDF Download & LINE Web Share Buttons -->
       <div style="display:grid; gap:0.55rem; margin-top:0.8rem;">
         <button type="button" class="btn-touch btn-success" onclick="shareCurrentReportPdf()">

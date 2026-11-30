@@ -397,12 +397,57 @@ const AlcWizard = {
     const drv = MobileState.driver;
     const nowText = formatThaiDateTime(new Date());
 
+    const localReport = {
+      id: `ALC-${Date.now()}`,
+      category: 'alcohol',
+      title: 'ใบรับรองตรวจแอลกอฮอล์และความดันโลหิต',
+      createdAt: Date.now(),
+      timestampText: nowText,
+      driverId: drv.driverId,
+      driverName: drv.driverName,
+      email: drv.email || '-',
+      phone: drv.phone || '-',
+      vehiclePlate: drv.vehiclePlate,
+      gps: gps.label,
+      status: overallStatus,
+      statusType: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'pass' : 'fail',
+      summaryBadge: `${this.alcoholValue} mg% • BP ${this.bpSys}/${this.bpDia}`,
+      details: {
+        faceMatchPercent: this.faceMatchScore || '98.0%',
+        alcoholMg: this.alcoholValue,
+        alcStatus,
+        bpSys: this.bpSys,
+        bpDia: this.bpDia,
+        bpPulse: this.bpPulse,
+        bpStatus,
+        bpAssessment: `${bpStatus} (SYS < 140, DIA < 90)`
+      },
+      photos: [
+        { key: 'face', label: '1. รูปใบหน้า Check-in', url: this.facePhoto },
+        { key: 'meter', label: '2. หน้าปัดเครื่องเป่า', url: this.meterPhoto },
+        { key: 'bp', label: '3. เครื่องวัดความดัน', url: this.bpPhoto }
+      ],
+      signatureDataUrl: drv.savedSignature || '',
+      signedAt: drv.savedSignature ? nowText : '',
+      synced: false
+    };
+
+    // สร้างรูปรายงานสรุปรวม (Composite Report Card 800x1120) รูปแบบเดียวกับหน้าเว็บ Alcohol/app.js 100%
+    let reportCardDataUrl = '';
+    if (typeof OfficialReportEngine !== 'undefined' && OfficialReportEngine.renderAlcoholCompositeCardDataUrl) {
+      try {
+        reportCardDataUrl = await OfficialReportEngine.renderAlcoholCompositeCardDataUrl(localReport);
+      } catch (cardErr) {
+        console.warn('Composite card render warning:', cardErr);
+      }
+    }
+
     const gasPayload = {
       action: 'submitAlcoholTest',
       driverId: drv.driverId,
       driverName: drv.driverName,
-      email: drv.email,
-      phone: drv.phone,
+      email: drv.email || '',
+      phone: drv.phone || '-',
       vehiclePlate: drv.vehiclePlate,
       alcoholValue: this.alcoholValue,
       status: alcStatus,
@@ -414,42 +459,12 @@ const AlcWizard = {
       faceMatchPercent: this.faceMatchScore || '98.0%',
       latitude: gps.lat,
       longitude: gps.lng,
-      verificationMethod: 'TTMK Mobile Enterprise (1:1 Face + Live OCR + BP)',
+      reportImageBase64: reportCardDataUrl,
       faceImageBase64: this.facePhoto,
       meterImageBase64: this.meterPhoto,
-      bpImageBase64: this.bpPhoto,
-      remarks: 'ส่งจากแอป TTMK Mobile - Driver Edition'
-    };
-
-    const localReport = {
-      id: `ALC-${Date.now()}`,
-      category: 'alcohol',
-      title: 'ใบรับรองตรวจแอลกอฮอล์และความดันโลหิต',
-      createdAt: Date.now(),
-      timestampText: nowText,
-      driverId: drv.driverId,
-      driverName: drv.driverName,
-      vehiclePlate: drv.vehiclePlate,
-      gps: gps.label,
-      status: overallStatus,
-      statusType: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'pass' : 'fail',
-      summaryBadge: `${this.alcoholValue} mg% • BP ${this.bpSys}/${this.bpDia}`,
-      details: {
-        faceMatchPercent: this.faceMatchScore || '98.0%',
-        alcoholMg: this.alcoholValue,
-        bpSys: this.bpSys,
-        bpDia: this.bpDia,
-        bpPulse: this.bpPulse,
-        bpAssessment: `${bpStatus} (SYS < 140, DIA < 90)`
-      },
-      photos: [
-        { label: 'ภาพสแกนใบหน้าสด 1:1', url: this.facePhoto },
-        { label: 'ภาพหน้าจอเครื่องเป่าแอลกอฮอล์', url: this.meterPhoto },
-        { label: 'ภาพหน้าจอเครื่องวัดความดัน', url: this.bpPhoto }
-      ],
-      signatureDataUrl: drv.savedSignature || '',
-      signedAt: drv.savedSignature ? nowText : '',
-      synced: false
+      bpPhotoBase64: this.bpPhoto,
+      verificationMethod: 'Face 1:1 Matching, AI OCR & Health BP',
+      remarks: 'ตรวจก่อนปฏิบัติหน้าที่ประจำวัน (TTMK Mobile)'
     };
 
     const res = await dispatchToGasOrQueue({
@@ -474,28 +489,44 @@ const AlcWizard = {
 
 /* ==========================================================================
    MODULE B: CHECKTRUCK 6-WHEEL (ICE & EV) + PRE-DEPARTURE READINESS
+   (ตรงตามแบบฟอร์มมาตรฐาน SCG F-CAM-032_r3 ครบทั้ง 27 ข้อ เหมือนหน้าเว็บ CheckTruck 100%)
    ========================================================================== */
-const FCAM_ITEMS_BASE = [
-  { no: '1', cat: 'หมวด A: ระบบเบรก ยาง และไฟสัญญาณ', q: 'ระดับน้ำมันเบรกและระบบลมเบรก ปกติ ไม่รั่วซึม' },
-  { no: '2', cat: 'หมวด A: ระบบเบรก ยาง และไฟสัญญาณ', q: 'เบรคมือใช้งานได้ปกติ ล็อกแน่นหนา' },
-  { no: '3', cat: 'หมวด A: ระบบเบรก ยาง และไฟสัญญาณ', q: 'สภาพยางหน้า-หลังครบ 6 เส้น ดอกยางสมบูรณ์ น็อตล้อแน่น' },
-  { no: '4', cat: 'หมวด A: ระบบเบรก ยาง และไฟสัญญาณ', q: 'ไฟส่องสว่าง ไฟเลี้ยว ไฟเบรก กระจกมองข้าง และแตรชัดเจน' },
-  { no: '5', cat: 'หมวด A: ระบบเบรก ยาง และไฟสัญญาณ', q: 'ที่ปัดน้ำฝนและระดับน้ำฉีดกระจกพร้อมใช้งาน' },
-  { no: '10', cat: 'หมวด C: อุปกรณ์ความปลอดภัย & ตู้บรรทุก', q: 'หมอนรองล้อ 2 อัน และกรวยสะท้อนแสง 2 อัน พร้อมใช้งาน' },
-  { no: '12', cat: 'หมวด C: อุปกรณ์ความปลอดภัย & ตู้บรรทุก', q: 'ถังดับเพลิงเคมีแห้ง 10 ปอนด์ เกจ์แรงดันสีเขียวปกติ' },
-  { no: '15', cat: 'หมวด C: อุปกรณ์ความปลอดภัย & ตู้บรรทุก', q: 'ระบบติดตามรถ GPS และสติกเกอร์เตือนล็อกตู้ครบถ้วน' },
-  { no: '18', cat: 'หมวด C: อุปกรณ์ความปลอดภัย & ตู้บรรทุก', q: 'เครื่องแบบ SCGJWD รองเท้าเซฟตี้ และบัตรพนักงานพร้อม' }
-];
-
-const FCAM_POWERTRAIN_ICE = [
-  { no: 'P-ICE-1', cat: 'หมวด B: ขุมพลังเครื่องยนต์ดีเซล (ICE)', q: 'ระดับน้ำมันเครื่องและน้ำหล่อเย็นหม้อน้ำอยู่ในเกณฑ์ปกติ' },
-  { no: 'P-ICE-2', cat: 'หมวด B: ขุมพลังเครื่องยนต์ดีเซล (ICE)', q: 'สายพานหน้าเครื่อง ท่อยาง และใต้ท้องเครื่องไม่มีรอยรั่วซึม' }
-];
-
-const FCAM_POWERTRAIN_EV = [
-  { no: 'P-EV-1', cat: 'หมวด B: ระบบขับเคลื่อนไฟฟ้า (EV 100%)', q: 'ระดับแบตเตอรี่ (SoC %) เพียงพอต่อแผนวิ่ง และหน้าปัดไม่มีไฟเตือน HV' },
-  { no: 'P-EV-2', cat: 'หมวด B: ระบบขับเคลื่อนไฟฟ้า (EV 100%)', q: 'สายไฟแรงสูงสีส้ม (HV Cable) พอร์ตชาร์จ CCS2 และน้ำหล่อเย็นแบตปกติ' }
-];
+function getOfficialFcam27Questions(fuelType) {
+  const isEV = String(fuelType || '').toUpperCase().includes('EV');
+  return [
+    // หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1 - 9)
+    { no: '1', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'ระดับน้ำมันเบรคและคลัตซ์ พร้อมใช้งาน ไม่รั่วซึม' },
+    { no: '2', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'ที่ปัดน้ำฝนและระดับน้ำฉีดกระจก พร้อมใช้งาน' },
+    { no: '3', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'เบรคมือใช้งานได้ปกติ ล็อกแน่นหนา' },
+    { no: '4', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'ระบบเบรคใช้งานได้ปกติ ไม่มีเสียงลมรั่ว' },
+    { no: '5', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'Safety Belt เข็มขัดนิรภัย ใช้งานได้ปกติ ล็อกแน่นหนา' },
+    { no: '6', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'กระจกหน้า / กระจกมองข้าง / กระจกมองหลัง / กระจกมองมุม' },
+    { no: '7', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'ไฟส่องสว่างหน้ารถ และไฟสัญญาณพร้อมใช้งาน ไม่แตกหัก' },
+    { no: '8', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'สภาพยางรถ 6 ล้อ (ดอกยางหน้า > 3 มม., ยางหลัง > 2 มม., น็อตแน่น)' },
+    { no: '9', cat: 'หมวด A: สภาพรถและอุปกรณ์ทั่วไป (ข้อ 1-9)', q: 'สัญญาณแตร ทำงานเสียงดังชัดเจน' },
+    // หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10 - 17)
+    { no: '10', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: 'หมอนรองล้อ 2 อัน มีประจำรถพร้อมใช้งาน' },
+    { no: '11', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: isEV ? 'สภาพแบตเตอร์รี่ EV ใต้ท้องรถ เคสไม่บุบ ไม่แตกร้าว' : 'กรวยยางสะท้อนแสง 2 อัน มีประจำรถพร้อมใช้งาน' },
+    { no: '12', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: isEV ? 'จุดข้อต่อ, ปลั๊ก, สายไฟแรงสูงสีส้ม แน่นหนา ไม่หลุดหลวม' : 'ถังดับเพลิง ขนาด 10 ปอนด์ พร้อมใช้งาน เกจ์เขียว' },
+    { no: '13', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: 'กล้องหน้ารถ, กล้องในรถและเมมโมรี่การ์ด พร้อมบันทึกซ้ำ' },
+    { no: '14', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: 'ไฟกระพริบฉุกเฉิน ป้ายสามเหลี่ยมสะท้อนแสง' },
+    { no: '15', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: 'ระบบ GPS ทำงานปกติ ส่งสัญญาณระบุตำแหน่งได้' },
+    { no: '16', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: 'ผ้าแดง (แขวนท้ายรถ) มีประจำรถพร้อมใช้งาน' },
+    { no: '17', cat: 'หมวด B: อุปกรณ์มาตรฐานประจำรถ (ข้อ 10-17)', q: 'สติกเกอร์เตือน "อย่าลืมล็อคกลอนประตูตู้" ติดชัดเจน' },
+    // หมวด C: อุปกรณ์ประจำตัว พขร. (ข้อ 18 - 21)
+    { no: '18', cat: 'หมวด C: อุปกรณ์ประจำตัว พขร. (ข้อ 18-21)', q: '1. เครื่องแบบบริษัท SCG JWD สวมใส่ถูกต้องเรียบร้อย' },
+    { no: '19', cat: 'หมวด C: อุปกรณ์ประจำตัว พขร. (ข้อ 18-21)', q: '2. รองเท้าเซฟตี้ สวมใส่พร้อมปฏิบัติงาน' },
+    { no: '20', cat: 'หมวด C: อุปกรณ์ประจำตัว พขร. (ข้อ 18-21)', q: '3. บัตรประจำตัวที่บริษัท SCG JWD ออกให้ พกติดตัว' },
+    { no: '21', cat: 'หมวด C: อุปกรณ์ประจำตัว พขร. (ข้อ 18-21)', q: '4. โทรศัพท์มือถือ แบตเตอรี่พร้อมใช้งาน' },
+    // หมวด D: อุปกรณ์ประจำรถ & สภาพตู้บรรทุก (ข้อ 22 - 27)
+    { no: '22', cat: 'หมวด D: อุปกรณ์ประจำรถ & ตู้บรรทุก (ข้อ 22-27)', q: 'เครื่องมือประจำรถ ครบชุดพร้อมใช้งาน' },
+    { no: '23', cat: 'หมวด D: อุปกรณ์ประจำรถ & ตู้บรรทุก (ข้อ 22-27)', q: 'ระดับน้ำมันเครื่อง อยู่ในเกณฑ์ปกติ' },
+    { no: '24', cat: 'หมวด D: อุปกรณ์ประจำรถ & ตู้บรรทุก (ข้อ 22-27)', q: isEV ? 'ระดับน้ำยาหล่อเย็นระบายความร้อนระบบแบตเตอรี่ EV' : 'ระดับน้ำในหม้อน้ำระบายความร้อน & ระดับน้ำแบตเตอรี่' },
+    { no: '25', cat: 'หมวด D: อุปกรณ์ประจำรถ & ตู้บรรทุก (ข้อ 22-27)', q: 'ผ้าใบสะอาดไม่มีรอยรั่ว, สภาพตู้อยู่ในสภาพดี ไม่บุบ ไม่เป็นรู' },
+    { no: '26', cat: 'หมวด D: อุปกรณ์ประจำรถ & ตู้บรรทุก (ข้อ 22-27)', q: 'พื้นรถสะอาด ไม่มีเศษกรวด หิน ดิน ทราย ไม่มีกลิ่น' },
+    { no: '27', cat: 'หมวด D: อุปกรณ์ประจำรถ & ตู้บรรทุก (ข้อ 22-27)', q: isEV ? 'เสื้อมอเตอร์ไฟฟ้า e-Axle ท้ายรถ & ไฟท้าย/ไฟเบรก สมบูรณ์' : 'หลอดไฟท้าย/ไฟเบรก/ไฟเลี้ยวหลัง สมบูรณ์ ไม่แตก ไม่ดับ' }
+  ];
+}
 
 const TruckWizard = {
   step: 1,
@@ -543,8 +574,7 @@ const TruckWizard = {
   },
 
   getActiveQuestions() {
-    const pt = this.fuelType === 'EV' ? FCAM_POWERTRAIN_EV : FCAM_POWERTRAIN_ICE;
-    return [...FCAM_ITEMS_BASE.slice(0, 5), ...pt, ...FCAM_ITEMS_BASE.slice(5)];
+    return getOfficialFcam27Questions(this.fuelType);
   },
 
   initChecklistAnswers() {
@@ -794,46 +824,58 @@ const TruckWizard = {
     const defectCount = checklistPayload.filter((x) => x.status === 'DEFECT').length;
     const overallStatus = defectCount === 0 ? 'พร้อมใช้งาน' : 'แจ้งซ่อม/พบจุดชำรุด';
     const nowText = formatThaiDateTime(new Date());
+    const vehicleTypeStr = this.fuelType === 'EV' ? 'EV (ไฟฟ้า)' : 'ICE (ดีเซล/น้ำมัน)';
 
+    // โครงสร้างข้อมูลตรงกับหน้าเว็บ CheckTruck/index.html & Code.gs 100%
     const gasPayload = {
-      email: drv.email,
+      standardDoc: 'DAILY_INSPECTION',
+      email: drv.email || '',
       driverId: drv.driverId,
       driverName: drv.driverName,
       vehiclePlate: drv.vehiclePlate,
-      vehicleType: this.fuelType === 'EV' ? 'EV (ไฟฟ้า 100%)' : 'ICE (ดีเซล/น้ำมัน)',
+      vehicleType: vehicleTypeStr,
       odometer: odo,
       overallStatus,
       checklist: checklistPayload,
-      defectsNote: note + (this.noAssistant ? ' (ไม่มี ผขถ.)' : ''),
+      defectsNote: note,
+      hasNoAssistant: this.noAssistant,
+      cabinReadiness: {
+        seatbeltDriverAttached: Boolean(this.seatbeltDriverPhoto),
+        seatbeltAssistantAttached: this.noAssistant ? true : Boolean(this.seatbeltAssistantPhoto),
+        dashcamAttached: Boolean(this.dashcamRecPhoto),
+        noAssistant: this.noAssistant
+      },
       images: {
-        dashboard: this.mondayAroundPhoto || this.dashcamRecPhoto,
-        frontVehicle: this.mondayAroundPhoto || '',
-        defect_1: defectCount > 0 ? (this.mondayAroundPhoto || '') : '',
+        seatbelt: this.seatbeltDriverPhoto,
         seatbeltDriver: this.seatbeltDriverPhoto,
         seatbeltAssistant: this.noAssistant ? '' : this.seatbeltAssistantPhoto,
-        dashcam: this.dashcamRecPhoto
+        dashcam: this.dashcamRecPhoto,
+        dashboard: this.mondayAroundPhoto || this.dashcamRecPhoto,
+        frontVehicle: this.mondayAroundPhoto || '',
+        defect_1: defectCount > 0 ? (this.mondayAroundPhoto || '') : ''
       }
     };
 
     const photosArr = [
-      { label: 'พขร. คาดเข็มขัดนิรภัย', url: this.seatbeltDriverPhoto },
-      { label: 'กล้องหน้ารถสถานะ REC', url: this.dashcamRecPhoto }
+      { key: 'seatbeltDriver', label: '1. เข็มขัดนิรภัย (พขร.)', url: this.seatbeltDriverPhoto },
+      { key: 'dashcam', label: '3. กล้องหน้ารถ (ไฟ REC)', url: this.dashcamRecPhoto }
     ];
     if (!this.noAssistant && this.seatbeltAssistantPhoto) {
-      photosArr.splice(1, 0, { label: 'ผขถ. คาดเข็มขัดนิรภัย', url: this.seatbeltAssistantPhoto });
+      photosArr.splice(1, 0, { key: 'seatbeltAssistant', label: '2. เข็มขัดนิรภัย (ผขถ.)', url: this.seatbeltAssistantPhoto });
     }
     if (this.mondayAroundPhoto) {
-      photosArr.unshift({ label: 'ภาพสภาพรถ/จุดตรวจละเอียด', url: this.mondayAroundPhoto });
+      photosArr.push({ key: 'around', label: 'ภาพสภาพรถ/จุดตรวจละเอียด', url: this.mondayAroundPhoto });
     }
 
     const localReport = {
       id: `TRK-${Date.now()}`,
       category: 'truck',
-      title: 'ใบตรวจสภาพรถบรรทุก 6 ล้อ (F-CAM-032_r3)',
+      title: 'ใบรายการตรวจสภาพรถบรรทุก 6 ล้อ ประจำวัน (แบบฟอร์ม F-CAM-032_r3)',
       createdAt: Date.now(),
       timestampText: nowText,
       driverId: drv.driverId,
       driverName: drv.driverName,
+      email: drv.email || '',
       vehiclePlate: drv.vehiclePlate,
       gps: gps.label,
       status: overallStatus,
@@ -841,12 +883,15 @@ const TruckWizard = {
       summaryBadge: `${this.fuelType} • ปกติ ${checklistPayload.length - defectCount}/${checklistPayload.length} ข้อ`,
       details: {
         fuelType: this.fuelType,
+        vehicleType: vehicleTypeStr,
         inspectionMode: this.mode === 'detailed' ? 'โหมดตรวจละเอียด/วันจันทร์' : 'โหมดตรวจด่วนประจำวัน',
-        odometer: `${odo} กม.`,
+        odometer: odo,
         passedCount: checklistPayload.length - defectCount,
         defectCount,
         noAssistant: this.noAssistant,
-        checklistItems: checklistPayload.map((c) => ({ name: `[${c.no}] ${c.question}`, status: c.status }))
+        defectsNote: note,
+        checklist: checklistPayload,
+        checklistItems: checklistPayload.map((c) => ({ no: c.no, name: `[${c.no}] ${c.question}`, status: c.status }))
       },
       photos: photosArr,
       signatureDataUrl: drv.savedSignature || '',
@@ -865,10 +910,19 @@ const TruckWizard = {
     await loadMyReportsUI();
     updateHomeReadinessCards();
 
+    const dailyUrl = res.data && res.data.pdfUrl && String(res.data.pdfUrl).startsWith('http') ? res.data.pdfUrl : '';
+    const monthlyUrl = res.data && res.data.monthlyPdfUrl && String(res.data.monthlyPdfUrl).startsWith('http') ? res.data.monthlyPdfUrl : '';
+
     Swal.fire({
       icon: defectCount === 0 ? 'success' : 'warning',
       title: `บันทึกใบตรวจรถสำเร็จ (${overallStatus})`,
-      text: res.queuedOffline ? res.message : 'ซิงก์ข้อมูลลง Truck_Inspection_Logs และอัปเดต PDF รายวัน/รายเดือนใน Google Drive เรียบร้อยแล้ว',
+      html: res.queuedOffline
+        ? `<div style="font-size:0.9rem;">${res.message}</div>`
+        : `<div style="font-size:0.9rem; line-height:1.5;">
+            ซิงก์ลง <b>Truck_Inspection_Logs</b> และสร้าง PDF รูปแบบ <b>F-CAM-032_r3</b> ใน Google Drive เรียบร้อยแล้ว
+            ${dailyUrl ? `<div style="margin-top:0.65rem;"><a href="${dailyUrl}" target="_blank" rel="noopener" style="display:inline-block; padding:0.45rem 0.85rem; background:#0284c7; color:#fff; border-radius:0.5rem; text-decoration:none; font-weight:700;">📄 เปิดดูไฟล์ PDF ประจำวัน (Google Drive)</a></div>` : ''}
+            ${monthlyUrl ? `<div style="margin-top:0.45rem;"><a href="${monthlyUrl}" target="_blank" rel="noopener" style="display:inline-block; padding:0.45rem 0.85rem; background:#0d9488; color:#fff; border-radius:0.5rem; text-decoration:none; font-weight:700;">📊 เปิดดูรายงานสรุปรายเดือน (แนวนอน)</a></div>` : ''}
+          </div>`,
       confirmButtonText: 'ตกลง'
     });
   }
@@ -997,31 +1051,45 @@ const MaintWizard = {
     const validParts = this.items.filter((i) => i.name.trim() !== '' || i.price > 0).map((i) => ({
       name: i.name.trim() || 'ค่าอะไหล่ซ่อมบำรุง',
       qty: i.qty,
+      unit: 'ชิ้น',
+      unitPrice: i.price,
       price: i.price,
       total: +(i.qty * i.price).toFixed(2)
     }));
 
+    const inspDateTH = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+    const vehicleTypeLabel = drv.fuelType === 'EV' ? 'รถบรรทุก 6 ล้อ EV' : 'รถบรรทุก 6 ล้อดีเซล';
+    const maintTypeLabel = totals.grandTotal > 0 ? 'ซ่อมและเบิกบิลค่าซ่อม' : 'แจ้งซ่อมบำรุง';
+    const statusLabel = totals.grandTotal > 0 ? 'ซ่อมเสร็จแล้ว' : 'รอดำเนินการ';
+
+    // โครงสร้างข้อมูลตรงกับหน้าเว็บ maintenance/app.js & Code.gs ครบทั้ง 29 คอลัมน์ 100%
     const gasPayload = {
       action: 'save_maintenance',
       ticketId,
-      inspectionDate: now.toISOString().split('T')[0],
+      inspectionDate: inspDateTH,
+      date: inspDateTH,
       vehiclePlate: drv.vehiclePlate,
-      vehicleType: drv.fuelType === 'EV' ? 'รถบรรทุก 6 ล้อ EV' : 'รถบรรทุก 6 ล้อดีเซล',
+      vehicleType: vehicleTypeLabel,
       odometer: odo,
       driverName: drv.driverName,
-      email: drv.email,
-      driverPhone: drv.phone,
-      maintenanceType: totals.grandTotal > 0 ? 'ซ่อมและเบิกบิลค่าซ่อม' : 'แจ้งซ่อมบำรุง',
+      driverEmail: drv.email || '-',
+      email: drv.email || '-',
+      driverPhone: drv.phone || '-',
+      maintenanceType: maintTypeLabel,
       urgency,
       systemAffected: cat,
+      symptom,
       symptomDescription: symptom,
       garageName: garage,
+      mechanicName: 'ช่างประจำศูนย์/อู่ซ่อม',
+      garagePhone: '-',
+      items: validParts,
       parts: validParts,
       partsCost: totals.partsCost,
       laborCost: totals.laborCost,
       vatAmount: totals.vatAmount,
       totalCost: totals.grandTotal,
-      ticketStatus: totals.grandTotal > 0 ? 'ซ่อมเสร็จ/ส่งบิล' : 'รอดำเนินการซ่อม',
+      status: statusLabel,
       images: {
         defectPhoto: this.defectPhoto || '',
         billPhoto: this.billPhoto || ''
@@ -1030,29 +1098,35 @@ const MaintWizard = {
     };
 
     const photosArr = [];
-    if (this.defectPhoto) photosArr.push({ label: 'ภาพถ่ายจุดชำรุด', url: this.defectPhoto });
-    if (this.billPhoto) photosArr.push({ label: 'ภาพถ่ายใบเสร็จ/บิลค่าซ่อม', url: this.billPhoto });
+    if (this.defectPhoto) photosArr.push({ key: 'defect', label: 'ภาพถ่ายจุดชำรุด', url: this.defectPhoto });
+    if (this.billPhoto) photosArr.push({ key: 'bill', label: 'ภาพถ่ายใบเสร็จ/บิลค่าซ่อม', url: this.billPhoto });
 
     const localReport = {
       id: ticketId,
       category: 'maintenance',
-      title: `ใบแจ้งซ่อมบำรุง & บิลค่าซ่อม (${cat})`,
+      title: `ใบแจ้งซ่อมบำรุงและตรวจรับงานรถบรรทุก (F-MNT-TTMK_r1)`,
       createdAt: Date.now(),
       timestampText: nowText,
       driverId: drv.driverId,
       driverName: drv.driverName,
+      driverPhone: drv.phone || '-',
+      email: drv.email || '-',
       vehiclePlate: drv.vehiclePlate,
       gps: gps.label,
-      status: urgency === 'ฉุกเฉินจอดเสีย' ? 'ฉุกเฉินเร่งด่วน' : 'บันทึกแจ้งซ่อมแล้ว',
+      status: statusLabel,
       statusType: urgency === 'ฉุกเฉินจอดเสีย' ? 'fail' : 'warn',
       summaryBadge: `${cat} • สุทธิ ${totals.grandTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.`,
       details: {
         ticketId,
+        inspectionDate: inspDateTH,
+        vehicleType: vehicleTypeLabel,
+        maintenanceType: maintTypeLabel,
         categoryName: cat,
         urgency,
         odometer: `${odo} กม.`,
         symptom,
         garageName: garage,
+        mechanicName: 'ช่างประจำศูนย์/อู่ซ่อม',
         items: validParts,
         partsCost: totals.partsCost,
         laborCost: totals.laborCost,
