@@ -769,3 +769,18 @@ async function triggerPwaInstall() {
   await MobileState.deferredPwaPrompt.userChoice;
   MobileState.deferredPwaPrompt = null;
 }
+
+// Expose top-level lexical singletons onto window for Phone Simulator & Automated QA Inspector
+if (typeof window !== 'undefined') {
+  if (typeof TTMK_CONFIG !== 'undefined') window.TTMK_CONFIG = TTMK_CONFIG;
+  if (typeof TTMK_FLEET !== 'undefined') window.TTMK_FLEET = TTMK_FLEET;
+  if (typeof TTMK_DB !== 'undefined') window.TTMK_DB = TTMK_DB;
+  if (typeof MobileState !== 'undefined') window.MobileState = MobileState;
+  if (typeof LiveCam !== 'undefined') window.LiveCam = LiveCam;
+  if (typeof AlcWizard !== 'undefined') window.AlcWizard = AlcWizard;
+  if (typeof TruckWizard !== 'undefined') window.TruckWizard = TruckWizard;
+  if (typeof MaintWizard !== 'undefined') window.MaintWizard = MaintWizard;
+  if (typeof OfficialReportEngine !== 'undefined') window.OfficialReportEngine = OfficialReportEngine;
+  if (typeof ESignPad !== 'undefined') window.ESignPad = ESignPad;
+  if (typeof VoipEngine !== 'undefined') window.VoipEngine = VoipEngine;
+}

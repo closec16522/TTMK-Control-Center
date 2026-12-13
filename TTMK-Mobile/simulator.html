@@ -882,7 +882,12 @@
       const latest = getCurrentLatestControlVersion();
       const pubUrl = getPublicApkDownloadUrl();
       document.getElementById('apkModalVerText').textContent = `แพ็กเกจ com.ttmk.driver.mobile • เวอร์ชันล่าสุด v${latest}`;
-      document.getElementById('apkQrCodeImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(pubUrl)}`;
+      const qrImg = document.getElementById('apkQrCodeImg');
+      qrImg.onerror = () => {
+        qrImg.onerror = null;
+        qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(pubUrl)}`;
+      };
+      qrImg.src = `https://quickchart.io/qr?size=220&margin=2&text=${encodeURIComponent(pubUrl)}`;
       document.getElementById('apkInstallGuideModal').style.display = 'flex';
     }
 
