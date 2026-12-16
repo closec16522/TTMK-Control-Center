@@ -183,16 +183,30 @@ const DriverHistoryAnalytics = {
     try {
       const existing = await TTMK_DB.getAll('reports');
       const existingIds = new Set(existing.map((r) => r.id));
+      // Keep non-cloud local reports to prevent cloud echo duplicates within ±3 minutes of local submission
+      const localNativeReports = [];
       let importedCount = 0;
 
-      // Remove synthetic seed placeholders once real history sync runs so driver sees real records cleanly
+      // Remove synthetic seed placeholders and any previously imported phantom heartbeat rows
       for (const ex of existing) {
-        if (String(ex.id || '').includes('-SEED-')) {
+        const eid = String(ex.id || '');
+        const isSeed = eid.includes('-SEED-');
+        const isCachedPhantomAlc = eid.startsWith('ALC-CLOUD-') &&
+          !ex.driveUrl &&
+          (!ex.gps || ex.gps === '-') &&
+          ex.details &&
+          Number(ex.details.alcoholMg || 0) === 0 &&
+          (Number(ex.details.bpSys) === 120 || isNaN(Number(ex.details.bpSys))) &&
+          (!ex.details.remarks || ex.details.remarks === '-');
+        if (isSeed || isCachedPhantomAlc) {
           await TTMK_DB.deleteItem('reports', ex.id);
+          existingIds.delete(ex.id);
+        } else if (!eid.includes('-CLOUD-')) {
+          localNativeReports.push(ex);
         }
       }
 
-      // 1. Pull Alcohol_Logs
+      // 1. Pull Alcohol_Logs (with Phantom Heartbeat Row Filter & Local-vs-Cloud Deduplication)
       try {
         const alcRows = await this.fetchGvizRows('Alcohol_Logs');
         for (let i = 0; i < alcRows.length; i++) {
@@ -205,24 +219,58 @@ const DriverHistoryAnalytics = {
           const rPhone = val(6);
           if (!this.doesRowBelongToCurrentDriver(rId, rName, rEmail, rPhone)) continue;
 
+          // Filter out phantom 25s heartbeat rows that fell through older GAS deployments
+          const faceUrl = rawV(10) || val(10);
+          const meterUrl = rawV(11) || val(11);
+          const reportCardUrl = rawV(22) || val(22);
+          const bpPhotoUrl = rawV(23) || val(23);
+          const gpsVal = val(12);
+          const methodVal = val(14);
+          const remarksVal = val(15);
+          const noPhotos = (!faceUrl || faceUrl === '-') &&
+                           (!meterUrl || meterUrl === '-') &&
+                           (!reportCardUrl || reportCardUrl === '-') &&
+                           (!bpPhotoUrl || bpPhotoUrl === '-');
+          const isPhantomHeartbeat = noPhotos &&
+            (!gpsVal || gpsVal === '-') &&
+            (!remarksVal || remarksVal === '-') &&
+            methodVal === 'Face 1:1 Matching & AI OCR' &&
+            val(16) === '120' && val(17) === '80' && val(18) === '75' &&
+            (val(8) === '0' || val(8) === '0.00');
+          if (isPhantomHeartbeat) continue;
+
           const dateIso = parseAnyDateToIso(rawV(1) || val(1) || rawV(0) || val(0));
           if (!dateIso) continue;
           const timeStr = val(2) || (val(0).split(' ')[1] || '08:00:00');
-          const cloudId = `ALC-CLOUD-${drv.driverId}-${dateIso}-${timeStr.replace(/[^0-9]/g, '')}-${i}`;
+          const normTime = timeStr.replace(/^(\d):/, '0$1:').slice(0, 8);
+          const epoch = new Date(`${dateIso}T${normTime}`).getTime() || Date.now();
+
+          // Skip cloud echo if this device already saved the local report within ±150 seconds
+          const hasLocalEcho = localNativeReports.some((lr) =>
+            lr.category === 'alcohol' && Math.abs((lr.createdAt || 0) - epoch) <= 150000
+          );
+          if (hasLocalEcho) continue;
+
+          const cloudId = `ALC-CLOUD-${drv.driverId}-${dateIso}-${normTime.replace(/[^0-9]/g, '')}-${i}`;
           if (existingIds.has(cloudId)) continue;
 
           const alcNum = parseFloat(rawV(8) || '0') || 0;
-          const bpSys = parseInt(rawV(10) || '120', 10) || 120;
-          const bpDia = parseInt(rawV(11) || '80', 10) || 80;
-          const bpPulse = parseInt(rawV(12) || '75', 10) || 75;
-          const overall = val(14) || (alcNum < 0.01 ? 'ผ่านพร้อมปฏิบัติงาน' : 'ไม่ผ่านเกณฑ์');
-          const epoch = new Date(`${dateIso}T${timeStr.slice(0, 8)}`).getTime() || Date.now();
+          const bpSys = parseInt(rawV(16) || val(16) || '120', 10) || 120;
+          const bpDia = parseInt(rawV(17) || val(17) || '80', 10) || 80;
+          const bpPulse = parseInt(rawV(18) || val(18) || '75', 10) || 75;
+          const overall = val(20) || (alcNum < 0.01 ? 'ผ่านพร้อมปฏิบัติงาน' : 'ไม่ผ่านเกณฑ์');
           const [yy, mm, dd] = dateIso.split('-');
+          const roundMatch = remarksVal.match(/รอบที่\s*(\d+)/);
+          const roundSuffix = roundMatch ? ` (รอบที่ ${roundMatch[1]})` : '';
+          const cloudPhotos = [];
+          if (faceUrl && faceUrl !== '-') cloudPhotos.push({ key: 'face', label: '1. รูปใบหน้า Check-in', url: toDirectDriveImage(faceUrl) });
+          if (meterUrl && meterUrl !== '-') cloudPhotos.push({ key: 'meter', label: '2. หน้าปัดเครื่องเป่า', url: toDirectDriveImage(meterUrl) });
+          if (bpPhotoUrl && bpPhotoUrl !== '-') cloudPhotos.push({ key: 'bp', label: '3. เครื่องวัดความดัน', url: toDirectDriveImage(bpPhotoUrl) });
 
           await TTMK_DB.putItem('reports', {
             id: cloudId,
             category: 'alcohol',
-            title: 'ใบรับรองตรวจแอลกอฮอล์และความดันโลหิต',
+            title: `ใบรับรองตรวจแอลกอฮอล์และความดันโลหิต${roundSuffix}`,
             createdAt: epoch,
             dateIso,
             timestampText: `${dd}/${mm}/${Number(yy) + 543} ${timeStr}`,
@@ -231,20 +279,22 @@ const DriverHistoryAnalytics = {
             email: rEmail || drv.email || '-',
             phone: normalizeThaiPhone(rPhone || drv.phone),
             vehiclePlate: val(7) || drv.vehiclePlate,
-            gps: val(20) || '-',
+            gps: gpsVal || '-',
             status: overall,
             statusType: alcNum < 0.01 ? 'pass' : 'fail',
-            summaryBadge: `${alcNum.toFixed(2)} mg% • BP ${bpSys}/${bpDia}`,
-            driveUrl: rawV(16) || '',
+            summaryBadge: `${roundMatch ? `รอบที่ ${roundMatch[1]} • ` : ''}${alcNum.toFixed(2)} mg% • BP ${bpSys}/${bpDia}`,
+            driveUrl: (reportCardUrl && reportCardUrl !== '-') ? reportCardUrl : ((faceUrl && faceUrl !== '-') ? faceUrl : ''),
             details: {
-              faceMatchPercent: val(15) || '98%',
+              faceMatchPercent: val(21) || '98%',
               alcoholMg: alcNum.toFixed(2),
               bpSys,
               bpDia,
               bpPulse,
-              bpAssessment: val(13) || 'ความดันปกติ'
+              bpAssessment: val(19) || 'ความดันปกติ',
+              remarks: remarksVal || 'ตรวจก่อนปฏิบัติหน้าที่ประจำวัน',
+              tripRound: roundMatch ? parseInt(roundMatch[1], 10) : 1
             },
-            photos: [],
+            photos: cloudPhotos,
             signatureDataUrl: drv.savedSignature || '',
             signedAt: `${dd}/${mm}/${Number(yy) + 543} ${timeStr}`,
             synced: true
@@ -461,9 +511,15 @@ const DriverHistoryAnalytics = {
     const byDay = {};
     allMine.forEach((r) => {
       if (String(r.dateIso || '').startsWith(ymPrefix)) {
-        if (!byDay[r.dateIso]) byDay[r.dateIso] = { alc: false, trk: false, mnt: false, count: 0 };
-        if (r.category === 'alcohol') byDay[r.dateIso].alc = true;
-        if (r.category === 'truck') byDay[r.dateIso].trk = true;
+        if (!byDay[r.dateIso]) byDay[r.dateIso] = { alc: false, alcCount: 0, trk: false, trkCount: 0, mnt: false, count: 0 };
+        if (r.category === 'alcohol') {
+          byDay[r.dateIso].alc = true;
+          byDay[r.dateIso].alcCount++;
+        }
+        if (r.category === 'truck') {
+          byDay[r.dateIso].trk = true;
+          byDay[r.dateIso].trkCount++;
+        }
         if (r.category === 'maintenance') byDay[r.dateIso].mnt = true;
         byDay[r.dateIso].count++;
       }
@@ -480,21 +536,23 @@ const DriverHistoryAnalytics = {
 
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = `${ymPrefix}-${String(d).padStart(2, '0')}`;
-      const info = byDay[iso] || { alc: false, trk: false, mnt: false, count: 0 };
+      const info = byDay[iso] || { alc: false, alcCount: 0, trk: false, trkCount: 0, mnt: false, count: 0 };
       const isPastOrToday = iso <= todayIso;
       const dow = new Date(yr, mo - 1, d).getDay();
       const isSunday = dow === 0;
+      const alcBadge = info.alc ? (info.alcCount > 1 ? `🍺×${info.alcCount}✓` : '🍺✓') : '🍺-';
+      const trkBadge = info.trk ? (info.trkCount > 1 ? `🚛×${info.trkCount}✓` : '🚛✓') : '🚛-';
 
       let stateCls = '';
       let icons = '';
       if (info.alc && info.trk) {
         stateCls = 'done-all';
         doneFullDays++;
-        icons = '<span style="font-size:0.68rem; font-weight:800; color:#15803d;">🍺✓ 🚛✓</span>';
+        icons = `<span style="font-size:0.65rem; font-weight:800; color:#15803d;">${alcBadge} ${trkBadge}</span>`;
       } else if (info.alc || info.trk || info.mnt) {
         stateCls = 'done-partial';
         partialDays++;
-        icons = `<span style="font-size:0.68rem; font-weight:800;">${info.alc ? '🍺✓' : '🍺-'} ${info.trk ? '🚛✓' : '🚛-'}</span>`;
+        icons = `<span style="font-size:0.65rem; font-weight:800;">${alcBadge} ${trkBadge}</span>`;
       } else if (isPastOrToday && !isSunday) {
         stateCls = 'missed-day';
         missedPastDays++;
@@ -1111,13 +1169,16 @@ const PolicyAndEbookHub = {
       }
     } catch (e) {}
 
-    // Sync to Google Sheet (Document_Acknowledgments) via GAS
-    if (isAppOnline()) {
-      fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'saveDocAck', ...ackRecord })
-      }).catch(() => {});
+    // Sync to Google Sheet (Document_Acknowledgments) ONLY when deployed GAS supports extV2
+    if (isAppOnline() && typeof verifyGasExtV2Capability === 'function') {
+      verifyGasExtV2Capability(TTMK_CONFIG.GAS_ALCOHOL_URL).then((extOk) => {
+        if (!extOk) return;
+        fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'saveDocAck', ...ackRecord })
+        }).catch(() => {});
+      });
     }
 
     this.refreshHomeBadges();
@@ -1475,13 +1536,22 @@ const AppVersionUpdater = {
       }
     } catch (e) {}
 
-    // 2. Sync to Google Sheet (Mobile_Device_Heartbeats) when online
-    if (isAppOnline()) {
-      fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'saveAppHeartbeat', ...payload })
-      }).catch(() => {});
+    // 2. Sync to Google Sheet (Mobile_Device_Heartbeats) ONLY when deployed GAS supports extV2 AND throttled to >= 180s
+    if (isAppOnline() && typeof verifyGasExtV2Capability === 'function') {
+      const nowMs = Date.now();
+      const forceCloud = Boolean(overrideVer) || (this._lastCloudHbKey !== `${key}|${ver}`);
+      if (forceCloud || !this._lastCloudHbAt || (nowMs - this._lastCloudHbAt >= 180000)) {
+        this._lastCloudHbAt = nowMs;
+        this._lastCloudHbKey = `${key}|${ver}`;
+        verifyGasExtV2Capability(TTMK_CONFIG.GAS_ALCOHOL_URL).then((extOk) => {
+          if (!extOk) return;
+          fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'saveAppHeartbeat', ...payload })
+          }).catch(() => {});
+        });
+      }
     }
   },
 

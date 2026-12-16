@@ -579,8 +579,17 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
+  // ล้างแถวซ้ำที่เกิดจาก Heartbeat (ไม่มีรูปถ่าย 4 คอลัมน์, ไม่มี GPS, ไม่มี Remarks) ออกจากชีต Alcohol_Logs
+  if (action === "cleanupPhantomRows") {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      result: cleanupPhantomHeartbeatRows()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
+    extV2Supported: true,
     system: "ระบบตรวจวัดแอลกอฮอล์และความพร้อมพนักงาน หจก. ทั่วไทยขนส่งมงคล",
     owner: "Mr.Taweesak.kom (062-3285963)",
     status: "Service is online"
@@ -1141,7 +1150,32 @@ function doPost(e) {
     
     // -------------------------------------------------------------
     // ACTION 2: บันทึกผลตรวจวัดแอลกอฮอล์ + ความดันโลหิต (Submit Alcohol & BP Test)
+    // บังคับต้องระบุ action === "submitAlcoholTest" เท่านั้น ป้องกัน Action อื่นไหลตกลงมาบันทึกซ้ำ!
     // -------------------------------------------------------------
+    if (action !== "submitAlcoholTest") {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: false,
+        ignored: true,
+        error: "Unsupported action: " + action
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // ป้องกันการกดปุ่มบันทึกซ้ำ (Idempotency Check ด้วย submissionUid — อนุญาตให้คนขับคนเดิมตรวจรอบใหม่ในวันเดียวกันได้ไม่จำกัดรอบ!)
+    if (payload.submissionUid) {
+      try {
+        var scriptCache = CacheService.getScriptCache();
+        var uidKey = "ALC_SUB_UID_" + String(payload.submissionUid).trim();
+        if (scriptCache.get(uidKey)) {
+          return ContentService.createTextOutput(JSON.stringify({
+            success: true,
+            duplicateSkipped: true,
+            message: "รายการนี้ถูกบันทึกไปแล้ว (ป้องกันการส่งซ้ำอัตโนมัติ)"
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+        scriptCache.put(uidKey, "1", 600);
+      } catch (cacheErr) {}
+    }
+
     var logSheet = ss.getSheetByName(SHEET_LOGS);
     if (!logSheet) {
       initialSetup();
@@ -1776,4 +1810,52 @@ function replyLineMessage(replyToken, channelAccessToken, textMessage) {
   } catch (err) {
     Logger.log("replyLineMessage error: " + err.message);
   }
+}
+
+/**
+ * ลบแถวซ้ำที่เกิดจากสัญญาณ Heartbeat (ไม่มีรูปถ่ายทั้ง 4 คอลัมน์, ไม่มีพิกัด GPS, ไม่มีหมายเหตุ, ค่าเริ่มต้น 120/80/75)
+ * สามารถกดรันฟังก์ชันนี้ใน Apps Script Editor ได้ทันที (เก็บแถวผลตรวจจริงที่มีรูปหลักฐานไว้ครบ 100%)
+ */
+function cleanupPhantomHeartbeatRows() {
+  var ss = getAppSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_LOGS);
+  if (!sheet || sheet.getLastRow() <= 1) return { deleted: 0, remaining: 0 };
+
+  var colMap = getColumnIndexMap(sheet);
+  var data = sheet.getDataRange().getValues();
+  var alcIdx = (colMap["Alcohol_Value"] || 9) - 1;
+  var faceIdx = (colMap["Face_Photo_URL"] || 11) - 1;
+  var meterIdx = (colMap["Meter_Photo_URL"] || 12) - 1;
+  var gpsIdx = (colMap["GPS_Coordinates"] || 13) - 1;
+  var methodIdx = (colMap["Verification_Method"] || 15) - 1;
+  var remIdx = (colMap["Remarks"] || 16) - 1;
+  var sysIdx = (colMap["BP_SYS"] || 17) - 1;
+  var diaIdx = (colMap["BP_DIA"] || 18) - 1;
+  var pulIdx = (colMap["BP_Pulse"] || 19) - 1;
+  var repIdx = (colMap["Report_Card_URL"] || 23) - 1;
+  var bpPhIdx = (colMap["BP_Photo_URL"] || 24) - 1;
+
+  var deleted = 0;
+  var isEmpty = function (v) {
+    var s = (v === null || v === undefined) ? "" : String(v).trim();
+    return s === "" || s === "-";
+  };
+
+  // ลบจากแถวล่างสุดขึ้นบนเพื่อไม่ให้ลำดับแถวเลื่อน
+  for (var r = data.length - 1; r >= 1; r--) {
+    var row = data[r];
+    var noPhotos = isEmpty(row[faceIdx]) && isEmpty(row[meterIdx]) && isEmpty(row[repIdx]) && isEmpty(row[bpPhIdx]);
+    if (noPhotos &&
+        isEmpty(row[gpsIdx]) &&
+        isEmpty(row[remIdx]) &&
+        String(row[methodIdx] || "").trim() === "Face 1:1 Matching & AI OCR" &&
+        Number(row[sysIdx]) === 120 &&
+        Number(row[diaIdx]) === 80 &&
+        Number(row[pulIdx]) === 75 &&
+        Number(row[alcIdx] || 0) === 0) {
+      sheet.deleteRow(r + 1);
+      deleted++;
+    }
+  }
+  return { deleted: deleted, remaining: Math.max(0, sheet.getLastRow() - 1) };
 }

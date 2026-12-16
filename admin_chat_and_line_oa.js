@@ -519,13 +519,20 @@
     writeMessageToSharedStores(adminMsg);
     mergeMessages([adminMsg], false);
 
-    // Sync to Cloud Google Sheet (Mobile_Chat_Logs) so Driver's real phone receives it!
+    // Sync to Cloud Google Sheet (Mobile_Chat_Logs) ONLY if deployed GAS supports extV2 (prevents fallback into Alcohol_Logs)
     try {
-      await fetch(GAS_CHAT_AND_LINE_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'saveChatMessage', ...adminMsg })
-      });
+      if (window.__ttmkGasExtV2Ok === undefined) {
+        const pr = await fetch(`${GAS_CHAT_AND_LINE_URL}?action=listChat&driverId=CAP_PROBE`);
+        const pj = pr.ok ? await pr.json() : null;
+        window.__ttmkGasExtV2Ok = Boolean(pj && Array.isArray(pj.messages));
+      }
+      if (window.__ttmkGasExtV2Ok) {
+        await fetch(GAS_CHAT_AND_LINE_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'saveChatMessage', ...adminMsg })
+        });
+      }
     } catch (e) {}
 
     // Optional: if "Also forward to LINE OA" checkbox is checked
@@ -650,6 +657,21 @@
     }
 
     try {
+      if (window.__ttmkGasExtV2Ok === undefined) {
+        const pr = await fetch(`${GAS_CHAT_AND_LINE_URL}?action=listChat&driverId=CAP_PROBE`);
+        const pj = pr.ok ? await pr.json() : null;
+        window.__ttmkGasExtV2Ok = Boolean(pj && Array.isArray(pj.messages));
+      }
+      if (!window.__ttmkGasExtV2Ok) {
+        if (!overrideOpts && window.Swal) {
+          Swal.fire({
+            icon: 'info',
+            title: 'กรุณาอัปเดต Deploy ของ Apps Script (Code.gs) เป็นเวอร์ชันใหม่ก่อน',
+            text: 'ระบบป้องกันการส่งซ้ำไว้ชั่วคราว หรือสามารถกดปุ่ม "เปิดแชท LINE OA คู่ขนาน (PC)" เพื่อส่งผ่าน LINE Official Account Manager ได้ทันที'
+          });
+        }
+        return;
+      }
       const resp = await fetch(GAS_CHAT_AND_LINE_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },

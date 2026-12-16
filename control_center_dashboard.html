@@ -2998,6 +2998,21 @@
         const reportCardUrl = getVal(22);
         const bpPhotoUrl = getVal(23);
 
+        // Filter out phantom 25s heartbeat rows that fell through older GAS deployments
+        const rawMethod = getVal(14);
+        const noPhotos = (!facePhotoUrl || facePhotoUrl === '-') &&
+                         (!meterPhotoUrl || meterPhotoUrl === '-') &&
+                         (!reportCardUrl || reportCardUrl === '-') &&
+                         (!bpPhotoUrl || bpPhotoUrl === '-');
+        if (noPhotos &&
+            (!gpsCoordinates || gpsCoordinates === '-') &&
+            (!remarks || remarks === '-') &&
+            rawMethod === 'Face 1:1 Matching & AI OCR' &&
+            bpSys === 120 && bpDia === 80 && bpPulse === 75 &&
+            alcoholValue === 0) {
+          return;
+        }
+
         const extractDriveId = (url) => {
           if (!url) return '';
           const m = url.match(/\/d\/([a-zA-Z0-9_-]+)/);

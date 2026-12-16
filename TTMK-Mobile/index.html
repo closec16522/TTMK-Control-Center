@@ -46,7 +46,7 @@
         <div style="display:flex; align-items:center; gap:0.3rem;">
           <button type="button" id="btnTopUpdateApp" class="theme-toggle-btn" onclick="AppVersionUpdater.checkAndPromptUpdate(true)" title="ตรวจสอบอัปเดตแอปเวอร์ชันล่าสุด" style="padding:0.28rem 0.5rem; font-size:0.78rem;">
             <i class="fa-solid fa-cloud-arrow-down" style="color:#16a34a;"></i>
-            <span id="btnTopUpdateLabel">v2.4.0</span>
+            <span id="btnTopUpdateLabel">v2.4.1</span>
           </button>
           <button type="button" class="theme-toggle-btn" onclick="openTroubleshootingWizard()" title="คู่มือแก้ปัญหากล้อง/สแกนหน้า" style="padding:0.28rem 0.5rem; font-size:0.78rem;">
             <i class="fa-solid fa-camera" style="color:#0284c7;"></i>
@@ -481,6 +481,25 @@
     </div>
 
     <div style="padding:0.9rem;">
+      <!-- Multi-Round Daily Trip Selector (รองรับตรวจหลายรอบใน 1 วัน) -->
+      <div id="alcDailyRoundBar" class="ent-card" style="padding:0.65rem 0.8rem; margin-bottom:0.65rem; border-left:4px solid #0284c7;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:800; font-size:0.86rem; color:var(--brand-primary);">
+              <i class="fa-solid fa-rotate"></i> รอบการตรวจแอลกอฮอล์วันนี้ (ตรวจได้หลายรอบ/วัน)
+            </div>
+            <div id="alcDailyRoundInfoText" style="font-size:0.78rem; color:var(--text-secondary); margin-top:0.1rem;">วันนี้ยังไม่ได้ตรวจ • กำลังตรวจรอบที่ 1</div>
+          </div>
+          <select id="alcTripRoundSelect" class="ent-select" style="width:auto; min-width:148px; padding:0.35rem 0.55rem; font-size:0.84rem; font-weight:800;">
+            <option value="1">รอบที่ 1 (เที่ยวแรก)</option>
+            <option value="2">รอบที่ 2 (เที่ยวที่ 2)</option>
+            <option value="3">รอบที่ 3 (เที่ยวที่ 3)</option>
+            <option value="4">รอบที่ 4 (เที่ยวที่ 4)</option>
+            <option value="5">รอบที่ 5+ (เที่ยวเสริม)</option>
+          </select>
+        </div>
+      </div>
+
       <div class="step-progress-bar" style="grid-template-columns:repeat(3, 1fr);">
         <div id="alcStepPill1" class="step-pill active">1. สแกนหน้า 1:1</div>
         <div id="alcStepPill2" class="step-pill">2. เป่าแอลกอฮอล์</div>
@@ -608,7 +627,7 @@
           <span id="bpAssessmentBadge" class="badge-pill badge-pass">เกณฑ์ปกติ</span>
         </div>
 
-        <button type="button" class="btn-touch btn-success" onclick="AlcWizard.submitAll()">
+        <button type="button" id="btnAlcSubmitFinal" class="btn-touch btn-success" onclick="AlcWizard.submitAll()">
           <i class="fa-solid fa-cloud-arrow-up"></i> บันทึกผลตรวจแอลกอฮอล์และความดัน
         </button>
       </div>

@@ -2955,6 +2955,7 @@ async function handleSubmitData() {
   });
 
   if (!confirmResult.isConfirmed) return;
+  if (appState.isSubmitting) return;
 
   let targetGasUrl = getGasWebAppUrl();
   const isDummyUrl = !targetGasUrl || targetGasUrl.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID");
@@ -2995,6 +2996,10 @@ async function handleSubmitData() {
     }
   }
 
+  appState.isSubmitting = true;
+  const finalSubBtn = document.getElementById("btnFinalSubmit");
+  if (finalSubBtn) finalSubBtn.disabled = true;
+
   Swal.fire({
     title: "กำลังบันทึกข้อมูล...",
     html: `
@@ -3022,6 +3027,7 @@ async function handleSubmitData() {
 
   const payload = {
     action: "submitAlcoholTest",
+    submissionUid: `WEB-ALC-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     driverId: appState.driver ? appState.driver.driverId : "UNKNOWN",
     driverName: appState.driver ? appState.driver.driverName : "ไม่ระบุชื่อ",
     email: appState.driver ? appState.driver.email : "",
@@ -3069,12 +3075,22 @@ async function handleSubmitData() {
           title: "บันทึกข้อมูลสำเร็จ!",
           html: `
             <p class="text-sm text-slate-700">${responseMsg}</p>
-            <p class="text-xs text-emerald-600 font-semibold mt-2">✓ ผ่านเกณฑ์แอลกอฮอล์ 0.00 mg% และความดันปกติ ขับขี่ปลอดภัยด้วยความระมัดระวังครับ</p>
+            <p class="text-xs text-emerald-600 font-semibold mt-2">✓ ผ่านเกณฑ์แอลกอฮอล์ 0.00 mg% และความดันปกติ (รองรับการตรวจหลายรอบใน 1 วัน)</p>
           `,
+          showDenyButton: true,
           confirmButtonColor: "#2563eb",
-          confirmButtonText: "ตกลง (ตรวจคนถัดไป)"
-        }).then(() => {
-          resetApplication();
+          denyButtonColor: "#059669",
+          confirmButtonText: "ตรวจพนักงานคนถัดไป",
+          denyButtonText: "🔄 ตรวจรอบถัดไป (คนเดิม)"
+        }).then((r) => {
+          if (r.isDenied && appState.driver) {
+            const keepDriver = appState.driver;
+            resetApplication();
+            appState.driver = keepDriver;
+            goToStep(2);
+          } else {
+            resetApplication();
+          }
         });
       } else {
         Swal.fire({
@@ -3100,6 +3116,9 @@ async function handleSubmitData() {
       text: error.message || "ไม่สามารถเชื่อมต่อกับ Google Apps Script ได้",
       confirmButtonColor: "#2563eb"
     });
+  } finally {
+    appState.isSubmitting = false;
+    if (finalSubBtn) finalSubBtn.disabled = false;
   }
 }
 

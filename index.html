@@ -4762,6 +4762,21 @@
         const reportCardUrl = getVal(22);
         const bpPhotoUrl = getVal(23);
 
+        // Filter out phantom 25s heartbeat rows that fell through older GAS deployments (0 photos, no GPS, no remarks, default 120/80/75)
+        const rawMethod = getVal(14);
+        const noPhotos = (!facePhotoUrl || facePhotoUrl === '-') &&
+                         (!meterPhotoUrl || meterPhotoUrl === '-') &&
+                         (!reportCardUrl || reportCardUrl === '-') &&
+                         (!bpPhotoUrl || bpPhotoUrl === '-');
+        if (noPhotos &&
+            (!gpsCoordinates || gpsCoordinates === '-') &&
+            (!remarks || remarks === '-') &&
+            rawMethod === 'Face 1:1 Matching & AI OCR' &&
+            bpSys === 120 && bpDia === 80 && bpPulse === 75 &&
+            alcoholValue === 0) {
+          return;
+        }
+
         const extractDriveId = (url) => {
           if (!url) return '';
           const m = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
@@ -5314,7 +5329,13 @@
             if (gasAlcResp.ok) {
               const alcData = await gasAlcResp.json();
               if (alcData && alcData.logs && alcData.logs.length > 0) {
-                appState.alcoholLogs = alcData.logs;
+                appState.alcoholLogs = alcData.logs.filter(x => {
+                  const noPh = (!x.facePhotoUrl || x.facePhotoUrl === '-') &&
+                               (!x.meterPhotoUrl || x.meterPhotoUrl === '-') &&
+                               (!x.reportCardUrl || x.reportCardUrl === '-') &&
+                               (!x.bpPhotoUrl || x.bpPhotoUrl === '-');
+                  return !(noPh && (!x.gpsCoordinates || x.gpsCoordinates === '-') && (!x.remarks || x.remarks === '-') && x.verificationMethod === 'Face 1:1 Matching & AI OCR' && Number(x.bpSys) === 120 && Number(x.bpDia) === 80 && Number(x.bpPulse) === 75 && Number(x.alcoholValue) === 0);
+                });
                 loaded = true;
               }
             }

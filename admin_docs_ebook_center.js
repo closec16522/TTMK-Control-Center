@@ -282,20 +282,27 @@
 
     Swal.fire({ title: 'กำลังเผยแพร่เอกสารไปยังแอปมือถือ พขร. ทุกคน...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
-    // Upload to Google Sheets + Google Drive via GAS
+    // Upload to Google Sheets + Google Drive via GAS ONLY if deployed GAS supports extV2 (prevents fallback into Alcohol_Logs)
     try {
-      const resp = await fetch(GAS_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          action: 'saveCompanyDoc',
-          ...newDoc,
-          attachmentBase64: DocsAdminState.tempAttachmentBase64 || '',
-          attachmentFileName: DocsAdminState.tempAttachmentFileName || ''
-        })
-      });
-      const rj = await resp.json();
-      if (rj && rj.attachmentUrl) newDoc.attachmentUrl = rj.attachmentUrl;
+      if (window.__ttmkGasExtV2Ok === undefined) {
+        const pr = await fetch(`${GAS_URL}?action=listChat&driverId=CAP_PROBE`);
+        const pj = pr.ok ? await pr.json() : null;
+        window.__ttmkGasExtV2Ok = Boolean(pj && Array.isArray(pj.messages));
+      }
+      if (window.__ttmkGasExtV2Ok) {
+        const resp = await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'saveCompanyDoc',
+            ...newDoc,
+            attachmentBase64: DocsAdminState.tempAttachmentBase64 || '',
+            attachmentFileName: DocsAdminState.tempAttachmentFileName || ''
+          })
+        });
+        const rj = await resp.json();
+        if (rj && rj.attachmentUrl) newDoc.attachmentUrl = rj.attachmentUrl;
+      }
     } catch (e) {}
 
     DocsAdminState.docs.unshift(newDoc);
@@ -338,11 +345,13 @@
     loadLocalDocsAndAcks();
     renderAdminDocsWorkspace();
 
-    fetch(GAS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'deleteCompanyDoc', docId })
-    }).catch(() => {});
+    if (window.__ttmkGasExtV2Ok) {
+      fetch(GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'deleteCompanyDoc', docId })
+      }).catch(() => {});
+    }
   };
 
   window.previewSignatureModal = function (driverName, drvSig, assistantName, astSig) {

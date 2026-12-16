@@ -140,6 +140,8 @@ function captureFromActiveVideoOrSim(videoId, labelTitle) {
    ========================================================================== */
 const AlcWizard = {
   step: 1,
+  isSubmitting: false,
+  currentRoundNumber: 1,
   facePhoto: null,
   faceMatchScore: null,
   meterPhoto: null,
@@ -150,15 +152,92 @@ const AlcWizard = {
   bpDia: 78,
   bpPulse: 74,
 
+  async getTodayAlcoholReports() {
+    if (!MobileState.driver) return [];
+    const all = await TTMK_DB.getAll('reports');
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayPrefix = formatThaiDateTime(now).split(' ')[0];
+    return all
+      .filter((r) =>
+        r.category === 'alcohol' &&
+        String(r.driverId || '').toUpperCase() === String(MobileState.driver.driverId || '').toUpperCase() &&
+        (r.dateIso === todayIso || String(r.timestampText || '').startsWith(todayPrefix))
+      )
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  },
+
+  resetAllWizardDomForNewRound() {
+    // Reset all 3 step camera previews & videos so Round 2, 3, 4+ in same session always start fresh!
+    [
+      ['alcFaceVideo', 'alcFaceCapturedImg'],
+      ['alcMeterVideo', 'alcMeterCapturedImg'],
+      ['alcBpVideo', 'alcBpCapturedImg']
+    ].forEach(([vidId, imgId]) => {
+      const vEl = document.getElementById(vidId);
+      const iEl = document.getElementById(imgId);
+      if (vEl) vEl.classList.remove('hidden');
+      if (iEl) {
+        iEl.src = '';
+        iEl.classList.add('hidden');
+      }
+    });
+
+    ['alcFaceResultBadge', 'alcOcrStatusBox', 'alcZeroConfirmBadge', 'alcBpPhotoBadge'].forEach((bId) => {
+      const bEl = document.getElementById(bId);
+      if (bEl) {
+        bEl.classList.add('hidden');
+        bEl.innerHTML = '';
+      }
+    });
+
+    const valInp = document.getElementById('alcValueInput');
+    if (valInp) valInp.value = '0.00';
+    const b2 = document.getElementById('btnAlcNextToStep2');
+    if (b2) b2.disabled = true;
+    const b3 = document.getElementById('btnAlcNextToStep3');
+    if (b3) b3.disabled = true;
+    const bSub = document.getElementById('btnAlcSubmitFinal');
+    if (bSub) bSub.disabled = false;
+  },
+
   async open() {
     if (!MobileState.driver) return;
     this.step = 1;
+    this.isSubmitting = false;
     this.facePhoto = null;
     this.faceMatchScore = null;
     this.meterPhoto = null;
     this.alcoholValue = '0.00';
     this.alcoholConfirmed = false;
     this.bpPhoto = null;
+
+    this.resetAllWizardDomForNewRound();
+
+    // Detect today's round count automatically (supports unlimited rounds per day!)
+    const todayAlc = await this.getTodayAlcoholReports();
+    this.currentRoundNumber = todayAlc.length + 1;
+    const roundInfoEl = document.getElementById('alcDailyRoundInfoText');
+    const roundSelEl = document.getElementById('alcTripRoundSelect');
+    if (roundInfoEl) {
+      if (todayAlc.length === 0) {
+        roundInfoEl.textContent = 'วันนี้ยังไม่ได้ตรวจ • กำลังตรวจ รอบที่ 1';
+      } else {
+        const lastRep = todayAlc[todayAlc.length - 1];
+        const lastTime = (String(lastRep.timestampText || '').split(' ')[1] || '').slice(0, 5);
+        roundInfoEl.textContent = `วันนี้ตรวจแล้ว ${todayAlc.length} รอบ${lastTime ? ` (ล่าสุด ${lastTime} น.)` : ''} • กำลังตรวจ รอบที่ ${this.currentRoundNumber}`;
+      }
+    }
+    if (roundSelEl) {
+      const targetVal = String(this.currentRoundNumber);
+      if (![...roundSelEl.options].some((o) => o.value === targetVal)) {
+        const opt = document.createElement('option');
+        opt.value = targetVal;
+        opt.textContent = `รอบที่ ${targetVal} (เที่ยวที่ ${targetVal})`;
+        roundSelEl.appendChild(opt);
+      }
+      roundSelEl.value = targetVal;
+    }
 
     document.getElementById('modal-module-alcohol').classList.add('active');
     const masterImg = document.getElementById('alcMasterFaceImg');
@@ -380,110 +459,136 @@ const AlcWizard = {
   },
 
   async submitAll() {
+    if (this.isSubmitting) return;
     if (!this.bpPhoto) {
       Swal.fire({ icon: 'warning', title: 'กรุณาถ่ายภาพหน้าจอเครื่องวัดความดันสดก่อนบันทึก' });
       return;
     }
 
-    const bpNormal = this.evaluateBpCriteria();
-    const alcZero = parseFloat(this.alcoholValue) === 0;
-    const alcStatus = alcZero ? 'ผ่าน' : 'ไม่ผ่าน';
-    const bpStatus = bpNormal ? 'ความดันปกติ' : 'ความดันสูง';
-    const overallStatus = alcZero && bpNormal ? 'ผ่านพร้อมปฏิบัติงาน' : 'ไม่ผ่านเกณฑ์';
+    this.isSubmitting = true;
+    const subBtn = document.getElementById('btnAlcSubmitFinal');
+    if (subBtn) subBtn.disabled = true;
 
-    Swal.fire({ title: 'กำลังบันทึกผลตรวจ & ซิงก์ฐานข้อมูล...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    try {
+      const bpNormal = this.evaluateBpCriteria();
+      const alcZero = parseFloat(this.alcoholValue) === 0;
+      const alcStatus = alcZero ? 'ผ่าน' : 'ไม่ผ่าน';
+      const bpStatus = bpNormal ? 'ความดันปกติ' : 'ความดันสูง';
+      const overallStatus = alcZero && bpNormal ? 'ผ่านพร้อมปฏิบัติงาน' : 'ไม่ผ่านเกณฑ์';
 
-    const gps = await getCurrentGpsPosition();
-    const drv = MobileState.driver;
-    const nowText = formatThaiDateTime(new Date());
+      const roundSelEl = document.getElementById('alcTripRoundSelect');
+      const roundNo = roundSelEl ? (parseInt(roundSelEl.value, 10) || this.currentRoundNumber || 1) : (this.currentRoundNumber || 1);
+      const roundLabel = `รอบที่ ${roundNo}`;
 
-    const localReport = {
-      id: `ALC-${Date.now()}`,
-      category: 'alcohol',
-      title: 'ใบรับรองตรวจแอลกอฮอล์และความดันโลหิต',
-      createdAt: Date.now(),
-      timestampText: nowText,
-      driverId: drv.driverId,
-      driverName: drv.driverName,
-      email: drv.email || '-',
-      phone: drv.phone || '-',
-      vehiclePlate: drv.vehiclePlate,
-      gps: gps.label,
-      status: overallStatus,
-      statusType: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'pass' : 'fail',
-      summaryBadge: `${this.alcoholValue} mg% • BP ${this.bpSys}/${this.bpDia}`,
-      details: {
-        faceMatchPercent: this.faceMatchScore || '98.0%',
-        alcoholMg: this.alcoholValue,
-        alcStatus,
+      Swal.fire({ title: `กำลังบันทึกผลตรวจ (${roundLabel}) & ซิงก์ฐานข้อมูล...`, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+      const gps = await getCurrentGpsPosition();
+      const drv = MobileState.driver;
+      const nowObj = new Date();
+      const nowText = formatThaiDateTime(nowObj);
+      const todayIso = `${nowObj.getFullYear()}-${String(nowObj.getMonth() + 1).padStart(2, '0')}-${String(nowObj.getDate()).padStart(2, '0')}`;
+      const remarksText = `ตรวจก่อนปฏิบัติหน้าที่ ${roundLabel} ของวัน (TTMK Mobile)`;
+      const uniqueReportId = `ALC-${Date.now()}-R${roundNo}`;
+
+      const localReport = {
+        id: uniqueReportId,
+        category: 'alcohol',
+        title: `ใบรับรองตรวจแอลกอฮอล์และความดันโลหิต (${roundLabel})`,
+        createdAt: Date.now(),
+        dateIso: todayIso,
+        timestampText: nowText,
+        driverId: drv.driverId,
+        driverName: drv.driverName,
+        email: drv.email || '-',
+        phone: drv.phone || '-',
+        vehiclePlate: drv.vehiclePlate,
+        gps: gps.label,
+        status: overallStatus,
+        statusType: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'pass' : 'fail',
+        summaryBadge: `${roundLabel} • ${this.alcoholValue} mg% • BP ${this.bpSys}/${this.bpDia}`,
+        details: {
+          tripRound: roundNo,
+          tripRoundLabel: roundLabel,
+          remarks: remarksText,
+          faceMatchPercent: this.faceMatchScore || '98.0%',
+          alcoholMg: this.alcoholValue,
+          alcStatus,
+          bpSys: this.bpSys,
+          bpDia: this.bpDia,
+          bpPulse: this.bpPulse,
+          bpStatus,
+          bpAssessment: `${bpStatus} (SYS < 140, DIA < 90)`
+        },
+        photos: [
+          { key: 'face', label: '1. รูปใบหน้า Check-in', url: this.facePhoto },
+          { key: 'meter', label: '2. หน้าปัดเครื่องเป่า', url: this.meterPhoto },
+          { key: 'bp', label: '3. เครื่องวัดความดัน', url: this.bpPhoto }
+        ],
+        signatureDataUrl: drv.savedSignature || '',
+        signedAt: drv.savedSignature ? nowText : '',
+        synced: false
+      };
+
+      // สร้างรูปรายงานสรุปรวม (Composite Report Card 800x1120) รูปแบบเดียวกับหน้าเว็บ Alcohol/app.js 100%
+      let reportCardDataUrl = '';
+      if (typeof OfficialReportEngine !== 'undefined' && OfficialReportEngine.renderAlcoholCompositeCardDataUrl) {
+        try {
+          reportCardDataUrl = await OfficialReportEngine.renderAlcoholCompositeCardDataUrl(localReport);
+        } catch (cardErr) {
+          console.warn('Composite card render warning:', cardErr);
+        }
+      }
+
+      const gasPayload = {
+        action: 'submitAlcoholTest',
+        submissionUid: `UID-${uniqueReportId}`,
+        tripRound: roundNo,
+        driverId: drv.driverId,
+        driverName: drv.driverName,
+        email: drv.email || '',
+        phone: drv.phone || '-',
+        vehiclePlate: drv.vehiclePlate,
+        alcoholValue: this.alcoholValue,
+        status: alcStatus,
         bpSys: this.bpSys,
         bpDia: this.bpDia,
         bpPulse: this.bpPulse,
         bpStatus,
-        bpAssessment: `${bpStatus} (SYS < 140, DIA < 90)`
-      },
-      photos: [
-        { key: 'face', label: '1. รูปใบหน้า Check-in', url: this.facePhoto },
-        { key: 'meter', label: '2. หน้าปัดเครื่องเป่า', url: this.meterPhoto },
-        { key: 'bp', label: '3. เครื่องวัดความดัน', url: this.bpPhoto }
-      ],
-      signatureDataUrl: drv.savedSignature || '',
-      signedAt: drv.savedSignature ? nowText : '',
-      synced: false
-    };
+        overallStatus,
+        faceMatchPercent: this.faceMatchScore || '98.0%',
+        latitude: gps.lat,
+        longitude: gps.lng,
+        reportImageBase64: reportCardDataUrl,
+        faceImageBase64: this.facePhoto,
+        meterImageBase64: this.meterPhoto,
+        bpPhotoBase64: this.bpPhoto,
+        verificationMethod: 'Face 1:1 Matching, AI OCR & Health BP',
+        remarks: remarksText
+      };
 
-    // สร้างรูปรายงานสรุปรวม (Composite Report Card 800x1120) รูปแบบเดียวกับหน้าเว็บ Alcohol/app.js 100%
-    let reportCardDataUrl = '';
-    if (typeof OfficialReportEngine !== 'undefined' && OfficialReportEngine.renderAlcoholCompositeCardDataUrl) {
-      try {
-        reportCardDataUrl = await OfficialReportEngine.renderAlcoholCompositeCardDataUrl(localReport);
-      } catch (cardErr) {
-        console.warn('Composite card render warning:', cardErr);
-      }
+      const res = await dispatchToGasOrQueue({
+        moduleType: 'alcohol',
+        endpointUrl: TTMK_CONFIG.GAS_ALCOHOL_URL,
+        payload: gasPayload,
+        localReport
+      });
+
+      this.close();
+      await loadMyReportsUI();
+      await updateHomeReadinessCards();
+
+      Swal.fire({
+        icon: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'success' : 'warning',
+        title: `${overallStatus} (${roundLabel})`,
+        text: res.queuedOffline
+          ? res.message
+          : `บันทึกผลตรวจแอลกอฮอล์และความดัน ${roundLabel} ลงฐานข้อมูลเรียบร้อย (สามารถกดเข้าตรวจรอบถัดไปในวันนี้ได้ตลอดเวลา)`,
+        confirmButtonText: 'รับทราบ'
+      });
+    } finally {
+      this.isSubmitting = false;
+      if (subBtn) subBtn.disabled = false;
     }
-
-    const gasPayload = {
-      action: 'submitAlcoholTest',
-      driverId: drv.driverId,
-      driverName: drv.driverName,
-      email: drv.email || '',
-      phone: drv.phone || '-',
-      vehiclePlate: drv.vehiclePlate,
-      alcoholValue: this.alcoholValue,
-      status: alcStatus,
-      bpSys: this.bpSys,
-      bpDia: this.bpDia,
-      bpPulse: this.bpPulse,
-      bpStatus,
-      overallStatus,
-      faceMatchPercent: this.faceMatchScore || '98.0%',
-      latitude: gps.lat,
-      longitude: gps.lng,
-      reportImageBase64: reportCardDataUrl,
-      faceImageBase64: this.facePhoto,
-      meterImageBase64: this.meterPhoto,
-      bpPhotoBase64: this.bpPhoto,
-      verificationMethod: 'Face 1:1 Matching, AI OCR & Health BP',
-      remarks: 'ตรวจก่อนปฏิบัติหน้าที่ประจำวัน (TTMK Mobile)'
-    };
-
-    const res = await dispatchToGasOrQueue({
-      moduleType: 'alcohol',
-      endpointUrl: TTMK_CONFIG.GAS_ALCOHOL_URL,
-      payload: gasPayload,
-      localReport
-    });
-
-    this.close();
-    await loadMyReportsUI();
-    updateHomeReadinessCards();
-
-    Swal.fire({
-      icon: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'success' : 'warning',
-      title: overallStatus,
-      text: res.queuedOffline ? res.message : 'บันทึกผลตรวจวัดแอลกอฮอล์และความดันลง Google Sheet & Drive เรียบร้อยแล้ว',
-      confirmButtonText: 'รับทราบ'
-    });
   }
 };
 
@@ -799,6 +904,7 @@ const TruckWizard = {
   },
 
   async submitTruckInspection() {
+    if (this.isSubmitting) return;
     if (!this.seatbeltDriverPhoto) {
       Swal.fire({ icon: 'warning', title: 'กรุณาถ่ายภาพสด พขร. คาดเข็มขัดนิรภัย' });
       return;
@@ -812,7 +918,9 @@ const TruckWizard = {
       return;
     }
 
-    Swal.fire({ title: 'กำลังบันทึกใบตรวจ F-CAM-032 & สร้าง PDF...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    this.isSubmitting = true;
+    try {
+      Swal.fire({ title: 'กำลังบันทึกใบตรวจ F-CAM-032 & สร้าง PDF...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
     const gps = await getCurrentGpsPosition();
     const drv = MobileState.driver;
@@ -930,6 +1038,9 @@ const TruckWizard = {
           </div>`,
       confirmButtonText: 'ตกลง'
     });
+    } finally {
+      this.isSubmitting = false;
+    }
   }
 };
 
@@ -1042,8 +1153,11 @@ const MaintWizard = {
       Swal.fire({ icon: 'warning', title: 'กรุณาระบุอาการเสียหรือรายละเอียดงานซ่อม' });
       return;
     }
+    if (this.isSubmitting) return;
+    this.isSubmitting = true;
 
-    Swal.fire({ title: 'กำลังส่งใบแจ้งซ่อม & อัปโหลดบิลเข้า Google Drive...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    try {
+      Swal.fire({ title: 'กำลังส่งใบแจ้งซ่อม & อัปโหลดบิลเข้า Google Drive...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
     const totals = this.recalcTotals();
     const gps = await getCurrentGpsPosition();
@@ -1161,6 +1275,9 @@ const MaintWizard = {
       text: res.queuedOffline ? res.message : 'อัปโหลดข้อมูลแจ้งซ่อมและรูปใบเสร็จเข้า Google Sheet & Google Drive เรียบร้อยแล้ว',
       confirmButtonText: 'ตกลง'
     });
+    } finally {
+      this.isSubmitting = false;
+    }
   }
 };
 

@@ -1763,17 +1763,22 @@ async function checkAndRunMonthlyChatDriveBackup(forceManual = false) {
 
     if (TTMK_CONFIG.GAS_MOBILE_EXT_URL && navigator.onLine) {
       try {
-        await fetch(TTMK_CONFIG.GAS_MOBILE_EXT_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'monthlyBackupChatToDrive',
-            monthKey,
-            driverId: MobileState.driver.driverId,
-            driverName: MobileState.driver.driverName,
-            messages: myMsgs
-          })
-        });
+        const extOk = typeof verifyGasExtV2Capability === 'function'
+          ? await verifyGasExtV2Capability(TTMK_CONFIG.GAS_MOBILE_EXT_URL)
+          : false;
+        if (extOk) {
+          await fetch(TTMK_CONFIG.GAS_MOBILE_EXT_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'monthlyBackupChatToDrive',
+              monthKey,
+              driverId: MobileState.driver.driverId,
+              driverName: MobileState.driver.driverName,
+              messages: myMsgs
+            })
+          });
+        }
       } catch (e) {}
     }
 

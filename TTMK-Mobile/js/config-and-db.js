@@ -6,7 +6,7 @@
  */
 
 const TTMK_CONFIG = {
-  APP_VERSION: '2.4.0',
+  APP_VERSION: '2.4.1',
   COMPANY_NAME: 'หจก. ทั่วไทยขนส่งมงคล',
   COMPANY_SUB: 'TTMK Logistics & TSM Safety Enterprise',
   SPREADSHEET_ID: '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y',
@@ -701,60 +701,135 @@ async function syncRegisteredDriversFromGoogleSheet() {
   return MobileState.driversList;
 }
 
-// Universal GAS Dispatcher with Automatic IndexedDB Offline Queue Fallback
+// Extension Actions that MUST NOT be POSTed to an older GAS deployment (whose unguarded fallback appends to Alcohol_Logs!)
+const EXT_V2_ACTIONS = new Set([
+  'saveAppHeartbeat',
+  'saveChatMessage',
+  'monthlyBackupChatToDrive',
+  'saveDocAck',
+  'saveCompanyDoc',
+  'deleteCompanyDoc',
+  'publishAppRelease',
+  'sendLineOaPush'
+]);
+const _gasExtV2Cache = new Map();
+
+async function verifyGasExtV2Capability(endpointUrl) {
+  if (!endpointUrl || !isAppOnline()) return false;
+  if (_gasExtV2Cache.has(endpointUrl)) return _gasExtV2Cache.get(endpointUrl);
+
+  const p = (async () => {
+    try {
+      const sep = endpointUrl.includes('?') ? '&' : '?';
+      const resp = await fetch(`${endpointUrl}${sep}action=listChat&driverId=CAP_PROBE`, { method: 'GET' });
+      if (!resp.ok) return false;
+      const json = await resp.json();
+      // Only v2+ Code.gs returns an explicit `messages` array for action=listChat
+      return Boolean(json && Array.isArray(json.messages));
+    } catch (e) {
+      return false;
+    }
+  })();
+
+  _gasExtV2Cache.set(endpointUrl, p);
+  const supported = await p;
+  _gasExtV2Cache.set(endpointUrl, supported);
+  return supported;
+}
+
+// Universal GAS Dispatcher with Automatic IndexedDB Offline Queue Fallback & Anti-Duplicate Protection
+let _isFlushingOfflineQueue = false;
+const _inFlightSubmissionUids = new Set();
+
 async function dispatchToGasOrQueue({ moduleType, endpointUrl, payload, localReport }) {
-  // Always save report immediately to local IndexedDB so driver sees it right away
-  if (localReport) {
-    await TTMK_DB.putItem('reports', localReport);
+  const actionName = payload && payload.action ? String(payload.action) : '';
+
+  // Guard: NEVER send extension v2 actions to an older GAS deployment that lacks extV2 handlers!
+  if (EXT_V2_ACTIONS.has(actionName)) {
+    const extSupported = await verifyGasExtV2Capability(endpointUrl);
+    if (!extSupported) {
+      return { ok: true, queuedOffline: false, skippedLegacyGas: true };
+    }
   }
 
-  if (!isAppOnline()) {
-    await enqueueOfflineJob({ moduleType, endpointUrl, payload, reportId: localReport ? localReport.id : null });
-    return { ok: true, queuedOffline: true, message: 'ไม่มีสัญญาณเน็ต ระบบบันทึกลง Offline Queue ในเครื่องแล้ว จะซิงก์อัตโนมัติเมื่อออนไลน์' };
+  // Stamp unique submissionUid for idempotency & block concurrent duplicate dispatch
+  if (payload && !payload.submissionUid) {
+    payload.submissionUid = (localReport && localReport.id)
+      ? `UID-${localReport.id}`
+      : `UID-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   }
+  const subUid = payload ? payload.submissionUid : '';
+  if (subUid && _inFlightSubmissionUids.has(subUid)) {
+    return { ok: true, duplicateBlocked: true };
+  }
+  if (subUid) _inFlightSubmissionUids.add(subUid);
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 22000);
-    const resp = await fetch(endpointUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch (parseErr) {
-      data = { status: 'success' };
-    }
-
+    // Always save report immediately to local IndexedDB so driver sees it right away
     if (localReport) {
-      localReport.synced = true;
-      if (data) {
-        if (data.pdfUrl || data.reportCardUrl || data.reportPhotoUrl || data.billUrl) {
-          localReport.driveUrl = data.pdfUrl || data.reportCardUrl || data.reportPhotoUrl || data.billUrl;
-        }
-        if (data.monthlyPdfUrl && String(data.monthlyPdfUrl).startsWith('http')) {
-          localReport.monthlyPdfUrl = data.monthlyPdfUrl;
-        }
-      }
       await TTMK_DB.putItem('reports', localReport);
     }
-    return { ok: true, queuedOffline: false, data };
-  } catch (netErr) {
-    await enqueueOfflineJob({ moduleType, endpointUrl, payload, reportId: localReport ? localReport.id : null });
-    return {
-      ok: true,
-      queuedOffline: true,
-      message: 'สัญญาณอินเทอร์เน็ตขัดข้อง บันทึกข้อมูลและรูปภาพลง Offline Queue เรียบร้อยแล้ว'
-    };
+
+    if (!isAppOnline()) {
+      await enqueueOfflineJob({ moduleType, endpointUrl, payload, reportId: localReport ? localReport.id : null, submissionUid: subUid });
+      return { ok: true, queuedOffline: true, message: 'ไม่มีสัญญาณเน็ต ระบบบันทึกลง Offline Queue ในเครื่องแล้ว จะซิงก์อัตโนมัติเมื่อออนไลน์' };
+    }
+
+    try {
+      // Allow up to 55s for 4 high-res photos to upload to Google Drive on mobile 4G/5G without premature timeout+re-queue!
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 55000);
+      const resp = await fetch(endpointUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (parseErr) {
+        data = { status: 'success' };
+      }
+
+      if (localReport) {
+        localReport.synced = true;
+        if (data) {
+          if (data.pdfUrl || data.reportCardUrl || data.reportPhotoUrl || data.billUrl) {
+            localReport.driveUrl = data.pdfUrl || data.reportCardUrl || data.reportPhotoUrl || data.billUrl;
+          }
+          if (data.monthlyPdfUrl && String(data.monthlyPdfUrl).startsWith('http')) {
+            localReport.monthlyPdfUrl = data.monthlyPdfUrl;
+          }
+        }
+        await TTMK_DB.putItem('reports', localReport);
+      }
+      return { ok: true, queuedOffline: false, data };
+    } catch (netErr) {
+      await enqueueOfflineJob({ moduleType, endpointUrl, payload, reportId: localReport ? localReport.id : null, submissionUid: subUid });
+      return {
+        ok: true,
+        queuedOffline: true,
+        message: 'สัญญาณอินเทอร์เน็ตขัดข้อง บันทึกข้อมูลและรูปภาพลง Offline Queue เรียบร้อยแล้ว'
+      };
+    }
+  } finally {
+    if (subUid) _inFlightSubmissionUids.delete(subUid);
   }
 }
 
 async function enqueueOfflineJob(job) {
+  const existing = await TTMK_DB.getAll('offline_queue');
+  const dup = existing.some((q) =>
+    (job.reportId && q.reportId === job.reportId) ||
+    (job.submissionUid && q.submissionUid === job.submissionUid)
+  );
+  if (dup) {
+    await refreshOfflineQueueBadge();
+    return;
+  }
   const queueItem = {
     queueId: `Q-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     createdAt: Date.now(),
@@ -766,49 +841,66 @@ async function enqueueOfflineJob(job) {
 }
 
 async function flushOfflineQueue(showNotification = false) {
-  const queue = await TTMK_DB.getAll('offline_queue');
-  MobileState.offlineQueue = queue;
-  if (queue.length === 0 || !isAppOnline()) {
-    await refreshOfflineQueueBadge();
-    return 0;
-  }
+  if (_isFlushingOfflineQueue) return 0;
+  _isFlushingOfflineQueue = true;
 
-  let syncedCount = 0;
-  for (const item of queue) {
-    try {
-      const resp = await fetch(item.endpointUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(item.payload)
-      });
-      if (resp.ok || resp.type === 'opaque') {
-        await TTMK_DB.deleteItem('offline_queue', item.queueId);
-        if (item.reportId) {
-          const allReps = await TTMK_DB.getAll('reports');
-          const target = allReps.find((r) => r.id === item.reportId);
-          if (target) {
-            target.synced = true;
-            await TTMK_DB.putItem('reports', target);
+  try {
+    const queue = await TTMK_DB.getAll('offline_queue');
+    MobileState.offlineQueue = queue;
+    if (queue.length === 0 || !isAppOnline()) {
+      await refreshOfflineQueueBadge();
+      return 0;
+    }
+
+    let syncedCount = 0;
+    for (const item of queue) {
+      try {
+        const act = item.payload && item.payload.action ? String(item.payload.action) : '';
+        if (EXT_V2_ACTIONS.has(act)) {
+          const okExt = await verifyGasExtV2Capability(item.endpointUrl);
+          if (!okExt) {
+            // Purge legacy-incompatible extension items from queue so they never spam Alcohol_Logs
+            await TTMK_DB.deleteItem('offline_queue', item.queueId);
+            continue;
           }
         }
-        syncedCount++;
-      }
-    } catch (e) {
-      // Keep remaining items in queue for next online cycle
-    }
-  }
 
-  await refreshOfflineQueueBadge();
-  if (syncedCount > 0 && showNotification && window.Swal) {
-    Swal.fire({
-      icon: 'success',
-      title: `ซิงก์ข้อมูลออฟไลน์สำเร็จ ${syncedCount} รายการ`,
-      text: 'ส่งข้อมูลและรูปภาพที่ค้างในเครื่องขึ้น Google Sheets & Google Drive เรียบร้อยแล้ว',
-      timer: 2500,
-      showConfirmButton: false
-    });
+        const resp = await fetch(item.endpointUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(item.payload)
+        });
+        if (resp.ok || resp.type === 'opaque') {
+          await TTMK_DB.deleteItem('offline_queue', item.queueId);
+          if (item.reportId) {
+            const allReps = await TTMK_DB.getAll('reports');
+            const target = allReps.find((r) => r.id === item.reportId);
+            if (target) {
+              target.synced = true;
+              await TTMK_DB.putItem('reports', target);
+            }
+          }
+          syncedCount++;
+        }
+      } catch (e) {
+        // Keep remaining items in queue for next online cycle
+      }
+    }
+
+    await refreshOfflineQueueBadge();
+    if (syncedCount > 0 && showNotification && window.Swal) {
+      Swal.fire({
+        icon: 'success',
+        title: `ซิงก์ข้อมูลออฟไลน์สำเร็จ ${syncedCount} รายการ`,
+        text: 'ส่งข้อมูลและรูปภาพที่ค้างในเครื่องขึ้น Google Sheets & Google Drive เรียบร้อยแล้ว',
+        timer: 2500,
+        showConfirmButton: false
+      });
+    }
+    return syncedCount;
+  } finally {
+    _isFlushingOfflineQueue = false;
   }
-  return syncedCount;
 }
 
 async function refreshOfflineQueueBadge() {

@@ -616,20 +616,25 @@ async function saveProfileMasterSignature() {
 async function updateHomeReadinessCards() {
   if (!MobileState.driver) return;
   const all = await TTMK_DB.getAll('reports');
-  const todayPrefix = formatThaiDateTime(new Date()).split(' ')[0];
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayPrefix = formatThaiDateTime(now).split(' ')[0];
   const myToday = all.filter((r) =>
     String(r.driverId || '').toUpperCase() === String(MobileState.driver.driverId || '').toUpperCase() &&
-    String(r.timestampText || '').startsWith(todayPrefix)
+    (r.dateIso === todayIso || String(r.timestampText || '').startsWith(todayPrefix))
   );
 
-  const hasAlc = myToday.some((r) => r.category === 'alcohol');
+  const todayAlcList = myToday.filter((r) => r.category === 'alcohol');
+  const alcCount = todayAlcList.length;
   const hasTrk = myToday.some((r) => r.category === 'truck');
 
   const alcTag = document.getElementById('homeStatusAlc');
   const trkTag = document.getElementById('homeStatusTrk');
   if (alcTag) {
-    alcTag.className = 'badge-pill ' + (hasAlc ? 'badge-pass' : 'badge-warn');
-    alcTag.innerHTML = hasAlc ? '<i class="fa-solid fa-check"></i> ตรวจแล้ววันนี้' : 'รอตรวจวันนี้';
+    alcTag.className = 'badge-pill ' + (alcCount > 0 ? 'badge-pass' : 'badge-warn');
+    alcTag.innerHTML = alcCount > 0
+      ? `<i class="fa-solid fa-check"></i> วันนี้ตรวจแล้ว ${alcCount} รอบ (กดตรวจรอบที่ ${alcCount + 1} ได้)`
+      : 'รอตรวจรอบที่ 1 วันนี้';
   }
   if (trkTag) {
     trkTag.className = 'badge-pill ' + (hasTrk ? 'badge-pass' : 'badge-warn');
@@ -783,4 +788,7 @@ if (typeof window !== 'undefined') {
   if (typeof OfficialReportEngine !== 'undefined') window.OfficialReportEngine = OfficialReportEngine;
   if (typeof ESignPad !== 'undefined') window.ESignPad = ESignPad;
   if (typeof VoipEngine !== 'undefined') window.VoipEngine = VoipEngine;
+  if (typeof DriverHistoryAnalytics !== 'undefined') window.DriverHistoryAnalytics = DriverHistoryAnalytics;
+  if (typeof PolicyAndEbookHub !== 'undefined') window.PolicyAndEbookHub = PolicyAndEbookHub;
+  if (typeof AppVersionUpdater !== 'undefined') window.AppVersionUpdater = AppVersionUpdater;
 }
