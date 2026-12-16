@@ -1,0 +1,8 @@
+{
+    "version":  "2.4.2",
+    "versionCode":  26,
+    "publishedAt":  "16/12/2026 20:44",
+    "notes":  "เพิ่มระบบกดปุ่ม Update อัปเดตแอปอัตโนมัติบน Android (.APK) ได้ในคลิกเดียว (ทั้งซิงก์โค้ดสดในแอปทันทีและดาวน์โหลดไฟล์ .APK ติดตั้งทับ) + รองรับตรวจแอลกอฮอล์หลายรอบใน 1 วัน + ป้องกันการส่งข้อมูลซ้ำ",
+    "apkUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
+    "otaBaseUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile"
+}

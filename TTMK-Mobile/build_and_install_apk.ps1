@@ -24,9 +24,25 @@ $buildDir = Join-Path $projDir "build"
 if (Test-Path $buildDir) { Remove-Item -Recurse -Force $buildDir }
 New-Item -ItemType Directory -Force -Path "$buildDir\gen", "$buildDir\obj", "$buildDir\dex", "$buildDir\assets\www\css", "$buildDir\assets\www\js", "$buildDir\assets\www\vendor" | Out-Null
 
+# Auto-sync version.json with APP_VERSION in js/config-and-db.js (using .NET UTF-8 reader/writer so PowerShell 5.1 never corrupts BOM-less UTF-8 Thai!)
+$cfgContent = [System.IO.File]::ReadAllText("c:\TTMK\TTMK-Mobile\js\config-and-db.js", [System.Text.Encoding]::UTF8)
+if ($cfgContent -match "APP_VERSION:\s*'([^']+)'") {
+    $appVer = $Matches[1]
+    $verJsonPath = "c:\TTMK\TTMK-Mobile\version.json"
+    if (Test-Path $verJsonPath) {
+        $vj = [System.IO.File]::ReadAllText($verJsonPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $vj.version = $appVer
+        $vj.publishedAt = (Get-Date -Format "dd/MM/yyyy HH:mm")
+        [System.IO.File]::WriteAllText($verJsonPath, ($vj | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
+
 Copy-Item "c:\TTMK\TTMK-Mobile\index.html" "$buildDir\assets\www\"
 Copy-Item "c:\TTMK\TTMK-Mobile\manifest.json" "$buildDir\assets\www\"
 Copy-Item "c:\TTMK\TTMK-Mobile\sw.js" "$buildDir\assets\www\"
+if (Test-Path "c:\TTMK\TTMK-Mobile\version.json") {
+    Copy-Item "c:\TTMK\TTMK-Mobile\version.json" "$buildDir\assets\www\"
+}
 Copy-Item "c:\TTMK\TTMK-Mobile\css\*" "$buildDir\assets\www\css\" -Recurse
 Copy-Item "c:\TTMK\TTMK-Mobile\js\*" "$buildDir\assets\www\js\" -Recurse
 Copy-Item "c:\TTMK\TTMK-Mobile\vendor\*" "$buildDir\assets\www\vendor\" -Recurse
@@ -44,8 +60,8 @@ $unalignedApk = "$buildDir\unaligned.apk"
     $compiledResZip
 
 $rJava = Get-ChildItem "$buildDir\gen" -Filter "R.java" -Recurse | Select-Object -First 1 -ExpandProperty FullName
-$mainJava = "$projDir\java\com\ttmk\driver\mobile\MainActivity.java"
-& $javac -encoding UTF-8 --release 11 -cp $platformJar -d "$buildDir\obj" $rJava $mainJava
+$appJavaFiles = Get-ChildItem "$projDir\java" -Filter "*.java" -Recurse | Select-Object -ExpandProperty FullName
+& $javac -encoding UTF-8 --release 11 -cp $platformJar -d "$buildDir\obj" $rJava $appJavaFiles
 
 $classFiles = Get-ChildItem "$buildDir\obj" -Filter "*.class" -Recurse | Select-Object -ExpandProperty FullName
 & $d8 --lib $platformJar --output "$buildDir\dex" $classFiles

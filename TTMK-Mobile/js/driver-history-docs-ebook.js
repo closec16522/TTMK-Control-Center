@@ -1317,9 +1317,29 @@ const versionBus = typeof BroadcastChannel !== 'undefined'
   ? new BroadcastChannel('TTMK_APP_VERSION_BUS')
   : null;
 
+const PUBLIC_OTA_BASE_URL = 'https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile';
+const PUBLIC_APK_DOWNLOAD_URL = `${PUBLIC_OTA_BASE_URL}/TTMK-Mobile-Driver.apk`;
+const PUBLIC_VERSION_JSON_URL = `${PUBLIC_OTA_BASE_URL}/version.json`;
+
 const AppVersionUpdater = {
   deviceKey: '',
   promptOpen: false,
+
+  isRunningInsideNativeApk() {
+    return Boolean(
+      (window.AndroidNativeUpdater && typeof window.AndroidNativeUpdater.isNativeApk === 'function') ||
+      window.location.hostname === 'ttmk-driver.local' ||
+      window.location.protocol === 'file:'
+    );
+  },
+
+  hasNativeBridge() {
+    return Boolean(
+      window.AndroidNativeUpdater &&
+      typeof window.AndroidNativeUpdater.startInstantOtaUpdate === 'function' &&
+      typeof window.AndroidNativeUpdater.downloadAndInstallApk === 'function'
+    );
+  },
 
   getOrCreateDeviceKey() {
     if (this.deviceKey) return this.deviceKey;
@@ -1333,12 +1353,30 @@ const AppVersionUpdater = {
   },
 
   getInstalledVersion() {
-    return localStorage.getItem('TTMK_INSTALLED_APP_VERSION') || TTMK_CONFIG.APP_VERSION || '2.4.0';
+    const codeVer = TTMK_CONFIG.APP_VERSION || '2.4.2';
+    if (localStorage.getItem('TTMK_SIMULATE_OUTDATED_MODE') === '1') {
+      return localStorage.getItem('TTMK_INSTALLED_APP_VERSION') || '2.3.0';
+    }
+    let bestVer = codeVer;
+    try {
+      if (this.hasNativeBridge() && typeof window.AndroidNativeUpdater.getActiveOtaVersion === 'function') {
+        const otaVer = window.AndroidNativeUpdater.getActiveOtaVersion();
+        if (otaVer && this.compareVersions(bestVer, otaVer) < 0) bestVer = otaVer;
+      }
+    } catch (e) {}
+
+    const stored = localStorage.getItem('TTMK_INSTALLED_APP_VERSION');
+    if (stored && this.compareVersions(bestVer, stored) < 0) {
+      bestVer = stored;
+    } else if (stored !== bestVer) {
+      localStorage.setItem('TTMK_INSTALLED_APP_VERSION', bestVer);
+    }
+    return bestVer;
   },
 
   detectPlatformLabel() {
     const ua = navigator.userAgent || '';
-    if (window.location.protocol === 'file:') return 'Android APK (Native)';
+    if (this.isRunningInsideNativeApk()) return 'Android APK (Native)';
     if (window.parent && window.parent !== window) return 'Phone Simulator (PC)';
     if (/Android/i.test(ua)) return 'Android Browser / PWA';
     if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS Safari / PWA';
@@ -1378,22 +1416,45 @@ const AppVersionUpdater = {
 
   async fetchLatestControlCenterRelease() {
     let release = {
-      version: TTMK_CONFIG.APP_VERSION || '2.4.0',
-      notes: 'ปรับปรุงความเสถียร PDF มาตรฐาน F-CAM-032_r3, ปฏิทินตรวจเช็ก และระบบเซ็นรับทราบเอกสาร',
-      apkUrl: './TTMK-Mobile-Driver.apk',
+      version: TTMK_CONFIG.APP_VERSION || '2.4.2',
+      notes: 'รองรับกดปุ่ม Update อัปเดตแอปอัตโนมัติในเครื่อง Android (.APK) + ตรวจแอลกอฮอล์หลายรอบ/วัน',
+      apkUrl: PUBLIC_APK_DOWNLOAD_URL,
+      otaBaseUrl: PUBLIC_OTA_BASE_URL,
       publishedAt: ''
     };
 
-    // 1. Check localStorage shared release meta (instant when Admin publishes from Control Center / Simulator)
+    // 1. Check live GitHub Pages version.json (works directly inside Native Android .APK & all browsers!)
+    if (isAppOnline()) {
+      try {
+        const vUrl = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+          ? `./version.json?t=${Date.now()}`
+          : `${PUBLIC_VERSION_JSON_URL}?t=${Date.now()}`;
+        const resp = await fetch(vUrl, { cache: 'no-store' });
+        if (resp.ok) {
+          const remoteMeta = await resp.json();
+          if (remoteMeta && remoteMeta.version && this.compareVersions(release.version, remoteMeta.version) <= 0) {
+            release = Object.assign({}, release, remoteMeta, {
+              apkUrl: remoteMeta.apkUrl || PUBLIC_APK_DOWNLOAD_URL,
+              otaBaseUrl: remoteMeta.otaBaseUrl || PUBLIC_OTA_BASE_URL
+            });
+            localStorage.setItem('TTMK_CONTROL_CENTER_RELEASE_META', JSON.stringify(release));
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 2. Check localStorage shared release meta (instant when Admin publishes from Control Center / Simulator)
     try {
       const localMeta = localStorage.getItem('TTMK_CONTROL_CENTER_RELEASE_META');
       if (localMeta) {
         const parsed = JSON.parse(localMeta);
-        if (parsed && parsed.version) release = Object.assign(release, parsed);
+        if (parsed && parsed.version && this.compareVersions(release.version, parsed.version) < 0) {
+          release = Object.assign({}, release, parsed);
+        }
       }
     } catch (e) {}
 
-    // 2. Check Cloud Google Sheet (App_Version_Control via GViz) for real external Android devices
+    // 3. Check Cloud Google Sheet (App_Version_Control via GViz) if configured
     if (isAppOnline()) {
       try {
         const rows = await DriverHistoryAnalytics.fetchGvizRows('App_Version_Control');
@@ -1402,11 +1463,12 @@ const AppVersionUpdater = {
           const v = (i) => (c[i] && c[i].v !== null && c[i].v !== undefined ? String(c[i].v).trim() : '');
           const sheetVer = v(0);
           if (sheetVer && sheetVer.toLowerCase() !== 'latest_version') {
-            if (this.compareVersions(release.version, sheetVer) <= 0) {
+            if (this.compareVersions(release.version, sheetVer) < 0) {
               release = {
                 version: sheetVer,
                 notes: v(1) || release.notes,
-                apkUrl: v(2) || release.apkUrl,
+                apkUrl: (v(2) && v(2).startsWith('http')) ? v(2) : PUBLIC_APK_DOWNLOAD_URL,
+                otaBaseUrl: PUBLIC_OTA_BASE_URL,
                 publishedAt: v(3) || ''
               };
               localStorage.setItem('TTMK_CONTROL_CENTER_RELEASE_META', JSON.stringify(release));
@@ -1414,6 +1476,10 @@ const AppVersionUpdater = {
           }
         }
       } catch (e) {}
+    }
+
+    if (!release.apkUrl || !release.apkUrl.startsWith('http')) {
+      release.apkUrl = PUBLIC_APK_DOWNLOAD_URL;
     }
 
     this.updateHeaderVersionBadge(release.version);
@@ -1425,21 +1491,46 @@ const AppVersionUpdater = {
     const installed = this.getInstalledVersion();
     const release = await this.fetchLatestControlCenterRelease();
     const isOutdated = this.compareVersions(installed, release.version) < 0;
+    const isApk = this.isRunningInsideNativeApk();
 
     if (!isOutdated) {
       if (isManualClick && window.Swal) {
-        Swal.fire({
-          icon: 'success',
-          title: `แอปเป็นเวอร์ชันล่าสุดแล้ว (v${installed})`,
-          html: `<div style="font-size:0.88rem; color:#475569;">เชื่อมต่อกับศูนย์ควบคุม TTMK เรียบร้อย ไม่มีรายการอัปเดตค้าง</div>`,
-          showCancelButton: true,
-          confirmButtonText: 'ตกลง',
-          cancelButtonText: 'บังคับรีโหลดแคชใหม่'
-        }).then((r) => {
-          if (r.dismiss === Swal.DismissReason.cancel) {
-            this.performHotUpdate(release.version, release.apkUrl);
+        if (isApk) {
+          const r = await Swal.fire({
+            icon: 'success',
+            title: `แอป Android เป็นเวอร์ชันล่าสุดแล้ว (v${installed})`,
+            html: `
+              <div style="font-size:0.88rem; color:#475569; line-height:1.5;">
+                เชื่อมต่อศูนย์ควบคุม TTMK เรียบร้อย หากต้องการดึงไฟล์อัปเดตซ้ำหรือโหลดไฟล์ <code>.APK</code> มาติดตั้งทับ สามารถเลือกได้ทันที:
+              </div>
+            `,
+            showDenyButton: true,
+            showCancelButton: true,
+            confirmButtonColor: '#16a34a',
+            denyButtonColor: '#0284c7',
+            confirmButtonText: '⚡ อัปเดตซิงก์ในแอปทันที',
+            denyButtonText: '📥 โหลดไฟล์ .APK ติดตั้งทับ',
+            cancelButtonText: 'ปิด'
+          });
+          if (r.isConfirmed) {
+            await this.performHotUpdate(release.version, release.apkUrl, release.otaBaseUrl);
+          } else if (r.isDenied) {
+            await this.performNativeApkDownload(release.apkUrl, release.version);
           }
-        });
+        } else {
+          Swal.fire({
+            icon: 'success',
+            title: `แอปเป็นเวอร์ชันล่าสุดแล้ว (v${installed})`,
+            html: `<div style="font-size:0.88rem; color:#475569;">เชื่อมต่อกับศูนย์ควบคุม TTMK เรียบร้อย ไม่มีรายการอัปเดตค้าง</div>`,
+            showCancelButton: true,
+            confirmButtonText: 'ตกลง',
+            cancelButtonText: 'บังคับรีโหลดแคชใหม่'
+          }).then((r) => {
+            if (r.dismiss === Swal.DismissReason.cancel) {
+              this.performHotUpdate(release.version, release.apkUrl, release.otaBaseUrl);
+            }
+          });
+        }
       }
       return;
     }
@@ -1458,21 +1549,144 @@ const AppVersionUpdater = {
           <div style="font-size:0.78rem; color:#64748b; margin-top:0.45rem;">* ข้อมูลการล็อกอิน ประวัติรายงาน และลายเซ็นของคุณจะไม่สูญหาย</div>
         </div>
       `,
+      showDenyButton: isApk,
       showCancelButton: true,
       confirmButtonColor: '#16a34a',
+      denyButtonColor: '#0284c7',
       cancelButtonColor: '#64748b',
-      confirmButtonText: '🚀 Update อัปเดตทันที',
+      confirmButtonText: isApk ? '⚡ Update อัปเดตในแอปทันที' : '🚀 Update อัปเดตทันที',
+      denyButtonText: '📥 โหลดไฟล์ .APK ติดตั้งทับ',
       cancelButtonText: 'ยกเลิก (ไว้ทีหลัง)',
       allowOutsideClick: false
     });
     this.promptOpen = false;
 
     if (res.isConfirmed) {
-      await this.performHotUpdate(release.version, release.apkUrl);
+      await this.performHotUpdate(release.version, release.apkUrl, release.otaBaseUrl);
+    } else if (res.isDenied) {
+      await this.performNativeApkDownload(release.apkUrl, release.version);
     }
   },
 
-  async performHotUpdate(targetVersion, apkUrl = '') {
+  async performNativeApkDownload(apkUrl = PUBLIC_APK_DOWNLOAD_URL, targetVersion = '') {
+    const finalUrl = (apkUrl && apkUrl.startsWith('http')) ? apkUrl : PUBLIC_APK_DOWNLOAD_URL;
+
+    if (this.hasNativeBridge()) {
+      if (window.Swal) {
+        Swal.fire({
+          title: `กำลังดาวน์โหลดไฟล์ติดตั้ง Android (.APK)${targetVersion ? ' v' + targetVersion : ''}...`,
+          html: `
+            <div style="font-size:0.86rem; color:#475569; margin-bottom:0.6rem;" id="nativeApkProgText">กำลังเชื่อมต่อเซิร์ฟเวอร์ดาวน์โหลด...</div>
+            <div style="width:100%; height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+              <div id="nativeApkProgBar" style="width:8%; height:100%; background:#16a34a; transition:width 0.2s;"></div>
+            </div>
+          `,
+          allowOutsideClick: false,
+          showConfirmButton: false
+        });
+      }
+
+      window.__onTtmkNativeUpdateEvent = (ev) => {
+        if (!ev) return;
+        const bar = document.getElementById('nativeApkProgBar');
+        const txt = document.getElementById('nativeApkProgText');
+        if (ev.type === 'apk_progress') {
+          if (bar) bar.style.width = `${ev.percent}%`;
+          if (txt) txt.textContent = `ดาวน์โหลดแล้ว ${ev.kb} / ${ev.totalKb} KB (${ev.percent}%)`;
+        } else if (ev.type === 'apk_need_install_permission') {
+          if (window.Swal) {
+            Swal.fire({
+              icon: 'info',
+              title: 'กรุณากดเปิดสวิตช์ "อนุญาตจากแหล่งนี้" 1 ครั้ง',
+              text: 'เมื่อกดอนุญาตแล้วกดย้อนกลับ ระบบจะเปิดหน้าติดตั้งอัปเดตแอปให้อัตโนมัติทันทีครับ'
+            });
+          }
+        } else if (ev.type === 'apk_ready') {
+          if (window.Swal) {
+            Swal.fire({
+              icon: 'success',
+              title: 'ดาวน์โหลดไฟล์ .APK สำเร็จ!',
+              text: 'กำลังเปิดหน้าต่างติดตั้งอัปเดตของระบบ Android กดปุ่ม "อัปเดต (Update)" ได้เลยครับ',
+              timer: 3000,
+              showConfirmButton: true,
+              confirmButtonText: 'ตกลง'
+            });
+          }
+        } else if (ev.type === 'apk_error') {
+          if (window.Swal) {
+            Swal.fire({
+              icon: 'warning',
+              title: 'สลับไปดาวน์โหลดผ่านเบราว์เซอร์เครื่อง',
+              text: ev.message || 'กำลังเปิดลิงก์ดาวน์โหลดไฟล์ .APK โดยตรง',
+              confirmButtonText: 'ดาวน์โหลด .APK'
+            }).then(() => {
+              window.location.href = finalUrl;
+            });
+          }
+        }
+      };
+
+      window.AndroidNativeUpdater.downloadAndInstallApk(finalUrl);
+      return;
+    }
+
+    // Fallback for older APK or Android browser: trigger direct APK file download
+    const a = document.createElement('a');
+    a.href = finalUrl;
+    a.download = 'TTMK-Mobile-Driver.apk';
+    a.target = '_blank';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  },
+
+  async performHotUpdate(targetVersion, apkUrl = PUBLIC_APK_DOWNLOAD_URL, otaBaseUrl = PUBLIC_OTA_BASE_URL) {
+    localStorage.removeItem('TTMK_SIMULATE_OUTDATED_MODE');
+
+    // Case 1: Native Android APK with Native OTA Bridge -> instant 1.5s live update inside the APK!
+    if (this.hasNativeBridge()) {
+      const remoteBase = (otaBaseUrl && otaBaseUrl.startsWith('http')) ? otaBaseUrl : PUBLIC_OTA_BASE_URL;
+      if (window.Swal) {
+        Swal.fire({
+          title: `⚡ กำลังอัปเดตแอปเป็น v${targetVersion}...`,
+          html: `
+            <div style="font-size:0.86rem; color:#475569; margin-bottom:0.6rem;" id="nativeOtaProgText">กำลังดึงชุดคำสั่งล่าสุดเข้าแอปโดยตรง...</div>
+            <div style="width:100%; height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+              <div id="nativeOtaProgBar" style="width:10%; height:100%; background:#0284c7; transition:width 0.2s;"></div>
+            </div>
+          `,
+          allowOutsideClick: false,
+          showConfirmButton: false
+        });
+      }
+
+      window.__onTtmkNativeUpdateEvent = (ev) => {
+        if (!ev) return;
+        const bar = document.getElementById('nativeOtaProgBar');
+        const txt = document.getElementById('nativeOtaProgText');
+        if (ev.type === 'ota_progress') {
+          if (bar) bar.style.width = `${ev.percent}%`;
+          if (txt) txt.textContent = `กำลังอัปเดตไฟล์ (${ev.percent}%): ${ev.file}`;
+        } else if (ev.type === 'ota_complete') {
+          localStorage.setItem('TTMK_INSTALLED_APP_VERSION', targetVersion);
+          if (txt) txt.textContent = `อัปเดตเป็น v${targetVersion} สำเร็จ! กำลังเปิดแอปใหม่...`;
+        } else if (ev.type === 'ota_error') {
+          // If OTA file fetch fails for any reason, automatically offer 1-click APK download fallback!
+          this.performNativeApkDownload(apkUrl, targetVersion);
+        }
+      };
+
+      window.AndroidNativeUpdater.startInstantOtaUpdate(remoteBase, targetVersion);
+      return;
+    }
+
+    // Case 2: Older Native APK (before v2.4.2 without AndroidNativeUpdater) -> trigger direct .APK download!
+    if (this.isRunningInsideNativeApk()) {
+      await this.performNativeApkDownload(apkUrl, targetVersion);
+      return;
+    }
+
+    // Case 3: Web / PWA -> unregister old Service Worker, purge Cache Storage, reload fresh version
     if (window.Swal) {
       Swal.fire({ title: `กำลังอัปเดตเป็นเวอร์ชัน v${targetVersion}...`, text: 'กำลังล้างแคชเก่าและดึงชุดคำสั่งล่าสุดจากศูนย์ควบคุม', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
     }
@@ -1493,11 +1707,6 @@ const AppVersionUpdater = {
 
     localStorage.setItem('TTMK_INSTALLED_APP_VERSION', targetVersion);
     await this.sendDeviceHeartbeat(targetVersion);
-
-    // If running inside packaged file:// APK and a hosted APK URL is available, offer optional APK file download too
-    if (window.location.protocol === 'file:' && apkUrl && apkUrl.startsWith('http')) {
-      window.open(apkUrl, '_system');
-    }
 
     setTimeout(() => {
       const base = window.location.href.split('?')[0];

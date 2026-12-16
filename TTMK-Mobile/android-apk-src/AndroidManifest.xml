@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ttmk.driver.mobile"
-    android:versionCode="25"
-    android:versionName="2.4.1">
+    android:versionCode="26"
+    android:versionName="2.4.2">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
-    <!-- Enterprise Driver App Permissions -->
+    <!-- Enterprise Driver App Permissions + Self-Update APK Installer Permission -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -38,5 +39,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".ApkUpdateProvider"
+            android:authorities="com.ttmk.driver.mobile.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
