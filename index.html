@@ -405,6 +405,13 @@
         <span class="flex-1 text-left">7. ปฏิทินจัดคิวรถ</span>
       </button>
 
+      <!-- 7.1 ปฏิทินไทยตั้งโต๊ะเขียนด้วยลายมือ (Thai Handwriting Desk Calendar) -->
+      <button onclick="switchTab('thai-calendar')" id="nav-thai-calendar" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-pen-nib w-4 text-center mr-2 text-rose-600 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">7.1 ปฏิทินไทยตั้งโต๊ะ</span>
+        <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 font-mono font-extrabold">วันพระ/เขียนมือ</span>
+      </button>
+
       <!-- 8. Driver POD App -->
       <button onclick="switchTab('driver')" id="nav-driver" class="sidebar-item">
         <i class="fa-solid fa-mobile-screen-button w-5 text-center mr-2 text-indigo-500"></i>
@@ -566,6 +573,13 @@
           <i class="fa-solid fa-screwdriver-wrench mr-1 text-[11px] text-orange-600"></i>
           <span class="hidden md:inline">แจ้งซ่อมบำรุง</span>
         </a>
+
+        <!-- Thai Handwriting Desk Calendar Quick Button -->
+        <button type="button" onclick="switchTab('thai-calendar')"
+                class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 transition border border-rose-200 dark:border-rose-800">
+          <i class="fa-solid fa-calendar-check mr-1 text-[11px] text-rose-600"></i>
+          <span class="hidden md:inline">ปฏิทินไทย</span>
+        </button>
 
         <!-- Phone Simulator & QA Quick Button -->
         <button type="button" onclick="switchTab('mobile-simulator')"
@@ -2648,9 +2662,13 @@
       <!-- ============================================================== -->
       <section id="tab-dispatch" class="tab-content space-y-5">
         <div class="glass-panel p-5 space-y-3">
-          <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+          <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800 flex-wrap gap-2">
             <h3 class="font-bold text-sm text-slate-800 dark:text-white">ตารางการจัดคิวและเดินรถประจำวัน</h3>
-            <span class="text-xs text-slate-500 dark:text-slate-400">11 ตุลาคม 2569</span>
+            <button type="button" onclick="switchTab('thai-calendar')"
+                    class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow flex items-center gap-1.5 transition">
+              <i class="fa-solid fa-calendar-days"></i>
+              <span>เปิดปฏิทินไทยตั้งโต๊ะ (วันพระ • วันหยุด • เขียนลายมือ)</span>
+            </button>
           </div>
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
             <div class="space-y-2">
@@ -2760,6 +2778,13 @@
       <!-- ============================================================== -->
       <section id="tab-admin-docs" class="tab-content space-y-3">
         <div id="adminDocsEbookMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
+      <!-- TAB 7.1: Thai Handwriting Desk Calendar (somboonsrs/thai-calendar) -->
+      <!-- ============================================================== -->
+      <section id="tab-thai-calendar" class="tab-content space-y-3">
+        <div id="thaiDeskCalendarMount"></div>
       </section>
 
       <!-- ============================================================== -->
@@ -4589,6 +4614,7 @@
       esg: 'การจัดการพลังงานและลดคาร์บอน (ESG & Green Logistics)',
       'route-planning': 'ระบบวางแผนการเดินรถ & จุดพักรถบรรทุกตามกฎหมาย (Route & Trip Planning)',
       dispatch: 'ปฏิทินจัดคิวและกระจายเที่ยววิ่ง (Visual Dispatch Calendar)',
+      'thai-calendar': 'ปฏิทินไทยตั้งโต๊ะเขียนด้วยลายมือ • วันพระ วันหยุดราชการ ปฏิทินจีน & คิวงานขนส่ง (Thai Desk Calendar)',
       driver: 'Mobile Driver App Simulator (POD สำหรับคนขับ)',
       'mobile-simulator': 'TTMK Mobile — Phone Simulator, OTA App Version & Bug Inspector',
       'admin-chat': 'ศูนย์แชทพนักงานขับรถ 1:1, โทร VoIP & LINE Official Account (Admin PC Console)',
@@ -5394,6 +5420,9 @@
         }
 
         renderAllTables();
+        if (window.TTMKThaiCalendar && appState.currentTab === 'thai-calendar') {
+          window.TTMKThaiCalendar.render();
+        }
 
         // 8. ซิงค์แผนเส้นทางเดินรถและจุดพักรถ (Route_Plans) จาก Google Sheet
         if (typeof syncRoutesFromGoogleSheet === 'function') {
@@ -12081,6 +12110,7 @@ function closeRoutePlanPrintModal() {
   <script src="./erp_driver_app_control.js"></script>
   <script src="./admin_chat_and_line_oa.js"></script>
   <script src="./admin_docs_ebook_center.js"></script>
+  <script src="./thai_desk_calendar.js"></script>
 
 </body>
 </html>
