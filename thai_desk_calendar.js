@@ -587,8 +587,30 @@
       .replace(/"/g, '&quot;');
   }
 
+  // Helper to query active global TTMK display tone ('ultra-bright' | 'daylight' | 'warm-paper' | 'soft-dim' | 'dark')
+  function getActiveDeskTone() {
+    if (window.TTMKDisplayTone && typeof window.TTMKDisplayTone.getState === 'function') {
+      return window.TTMKDisplayTone.getState().preset || 'daylight';
+    }
+    const attr = document.documentElement.getAttribute('data-ttmk-tone');
+    if (attr) return attr;
+    if (document.body && document.body.classList.contains('dark')) return 'dark';
+    return CalState.nightPaperMode ? 'warm-paper' : 'daylight';
+  }
+
+  function getActiveDeskBrightness() {
+    if (window.TTMKDisplayTone && typeof window.TTMKDisplayTone.getState === 'function') {
+      return Number(window.TTMKDisplayTone.getState().brightness) || 100;
+    }
+    return 100;
+  }
+
+  function isDeskDarkMode() {
+    return getActiveDeskTone() === 'dark';
+  }
+
   // ==========================================================================
-  // 3. STYLESHEET INJECTION (CalendarColorPalette.Modern + Print + Night Paper)
+  // 3. STYLESHEET INJECTION (5-Level Tone Palettes + Force-Dark Opt-Out + Print)
   // ==========================================================================
   function injectDeskCalendarStyles() {
     if (document.getElementById('ttmkThaiDeskCalendarStyles')) return;
@@ -599,19 +621,25 @@
 
       .tc-desk-shell {
         --tc-paper: #FFFFFF;
-        --tc-paper-empty: #F1F3F8;
-        --tc-empty-border: #E1E5EF;
+        --tc-paper-empty: #F3F6FB;
+        --tc-empty-border: #DCE3F0;
         --tc-navy: #172E7A;
         --tc-navy-pressed: #0F1F57;
-        --tc-saturday: #2B53C4;
+        --tc-saturday: #2563EB;
         --tc-red: #C4101A;
         --tc-red-pressed: #9C0C14;
         --tc-grid-line: #9AA6C8;
         --tc-strip-line: #C9D0E2;
         --tc-lotus-fill: #F9C9C6;
         --tc-selected: #FFF1C9;
-        --tc-ink: #1B2130;
-        background: #E8ECF5;
+        --tc-ink: #111827;
+        --tc-subtext: #475569;
+        --tc-hover-cell: #FFFDF0;
+        --tc-notice-bg: rgba(255, 255, 255, 0.96);
+        --tc-notice-border: #CBD5E1;
+        --tc-tool-bg: #F8FAFC;
+        --tc-tool-border: #CBD5E1;
+        background: #E8EEF7;
         border: 2px solid #9AA6C8;
         border-radius: 18px;
         padding: 14px;
@@ -619,12 +647,96 @@
         font-family: 'Sarabun', sans-serif;
         box-shadow: 0 12px 32px rgba(23, 46, 122, 0.10);
         position: relative;
+        transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
       }
+
+      /* Prevent Edge/Chrome Auto-Dark from darkening any bright/warm calendar mode */
+      .tc-desk-shell:not(.tc-tone-dark),
+      .tc-desk-shell:not(.tc-tone-dark) * {
+        color-scheme: only light !important;
+        forced-color-adjust: none;
+      }
+
+      /* Tone 5: Ultra-Bright Pure Snow White (สว่างพิเศษคมชัดสูงสุด) */
+      .tc-desk-shell.tc-tone-ultra-bright {
+        --tc-paper: #FFFFFF;
+        --tc-paper-empty: #FAFCFF;
+        --tc-empty-border: #D6E4FF;
+        --tc-navy: #1E3A8A;
+        --tc-saturday: #1D4ED8;
+        --tc-red: #DC2626;
+        --tc-grid-line: #7C97D6;
+        --tc-strip-line: #B8C9EC;
+        --tc-ink: #020617;
+        --tc-subtext: #1E293B;
+        --tc-hover-cell: #EFF6FF;
+        --tc-notice-bg: #FFFFFF;
+        --tc-notice-border: #93C5FD;
+        --tc-tool-bg: #FFFFFF;
+        --tc-tool-border: #93C5FD;
+        background: #F8FAFC;
+        border: 2.5px solid #60A5FA;
+        box-shadow: 0 10px 30px rgba(37, 99, 235, 0.12);
+      }
+
+      /* Tone 3: Warm Eye-Care Cream Paper (กระดาษอุ่นถนอมสายตา) */
+      .tc-desk-shell.tc-tone-warm-paper,
       .tc-desk-shell.tc-night-paper {
-        --tc-paper: #FAF3E0;
-        --tc-paper-empty: #EFE6CE;
-        --tc-empty-border: #DFD3B5;
-        background: #E5D9BC;
+        --tc-paper: #FFF9EB;
+        --tc-paper-empty: #F2E8CF;
+        --tc-empty-border: #DFD2B2;
+        --tc-grid-line: #B6A37E;
+        --tc-strip-line: #D4C5A3;
+        --tc-hover-cell: #FEF3C7;
+        --tc-notice-bg: #FFFDF5;
+        --tc-notice-border: #D6C7A5;
+        --tc-tool-bg: #FAF3E0;
+        --tc-tool-border: #CBB994;
+        background: #E7DCC2;
+        border-color: #B6A37E;
+      }
+
+      /* Tone 2: Soft Low-Glare Dim (ซอฟต์สลัวลดแสงจ้า) */
+      .tc-desk-shell.tc-tone-soft-dim {
+        --tc-paper: #EDF2F8;
+        --tc-paper-empty: #DEE6F0;
+        --tc-empty-border: #C6D2E2;
+        --tc-grid-line: #8D9DB8;
+        --tc-strip-line: #B5C2D6;
+        --tc-hover-cell: #E0EAFF;
+        --tc-notice-bg: #E6EDF6;
+        --tc-notice-border: #B5C2D6;
+        --tc-tool-bg: #E2E8F0;
+        --tc-tool-border: #94A3B8;
+        background: #CFD9E6;
+        border-color: #8D9DB8;
+      }
+
+      /* Tone 1: True Deep Night Dark Mode (โทนมืดกลางคืน คอนทราสต์สูงชัดเจน) */
+      .tc-desk-shell.tc-tone-dark {
+        color-scheme: dark !important;
+        --tc-paper: #131C2E;
+        --tc-paper-empty: #0B111E;
+        --tc-empty-border: #1E293B;
+        --tc-navy: #3B82F6;
+        --tc-navy-pressed: #2563EB;
+        --tc-saturday: #60A5FA;
+        --tc-red: #FF5A67;
+        --tc-red-pressed: #F43F5E;
+        --tc-grid-line: #2B3A55;
+        --tc-strip-line: #26344D;
+        --tc-lotus-fill: #FECDD3;
+        --tc-selected: #1E3A8A;
+        --tc-ink: #F8FAFC;
+        --tc-subtext: #CBD5E1;
+        --tc-hover-cell: #1B2842;
+        --tc-notice-bg: #0F172A;
+        --tc-notice-border: #334155;
+        --tc-tool-bg: #1E293B;
+        --tc-tool-border: #334155;
+        background: #080D19;
+        border: 2px solid #2B3A55;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
       }
       .tc-desk-shell.tc-fullscreen {
         position: fixed !important;
@@ -658,7 +770,7 @@
         transition: all 0.15s;
       }
       .tc-month-title-btn:hover {
-        background: #F1F5F9;
+        background: var(--tc-hover-cell);
         border-color: var(--tc-grid-line);
       }
       .tc-month-main {
@@ -668,10 +780,13 @@
         color: var(--tc-navy);
         line-height: 1.1;
       }
+      .tc-desk-shell.tc-tone-dark .tc-month-main {
+        color: #F8FAFC;
+      }
       .tc-month-sub {
         font-size: 0.88rem;
         font-weight: 700;
-        color: #475569;
+        color: var(--tc-subtext);
       }
       .tc-nav-btn {
         display: inline-flex;
@@ -681,13 +796,13 @@
         border-radius: 10px;
         border: 1.5px solid var(--tc-grid-line);
         background: var(--tc-paper);
-        color: var(--tc-navy);
+        color: var(--tc-ink);
         font-weight: 800;
         font-size: 0.82rem;
         cursor: pointer;
         transition: all 0.15s;
       }
-      .tc-nav-btn:hover { background: #EEF2FF; border-color: var(--tc-navy); }
+      .tc-nav-btn:hover { background: var(--tc-hover-cell); border-color: var(--tc-navy); }
       .tc-nav-btn.active-toggle {
         background: var(--tc-navy);
         color: #FFFFFF;
@@ -699,6 +814,37 @@
         border-color: var(--tc-red);
       }
       .tc-nav-btn.today-btn:hover { background: var(--tc-red-pressed); }
+
+      /* Inline Tone & Brightness Gradient Strip inside Desk Calendar */
+      .tc-tone-gradient-bar {
+        background: var(--tc-notice-bg);
+        border: 1.5px solid var(--tc-notice-border);
+        border-radius: 12px;
+        padding: 7px 12px;
+        margin-bottom: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .tc-tone-step-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1.5px solid var(--tc-grid-line);
+        font-size: 0.74rem;
+        font-weight: 800;
+        cursor: pointer;
+        transition: all 0.14s ease;
+      }
+      .tc-tone-step-btn.is-active {
+        border: 2px solid #2563EB !important;
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28);
+        transform: translateY(-1px);
+      }
 
       .tc-main-workspace {
         display: grid;
@@ -727,14 +873,15 @@
         font-weight: 700;
         font-size: 0.9rem;
         color: #FFFFFF;
-        background: var(--tc-navy);
+        background: #172E7A;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 5px;
       }
-      .tc-weekday-cell.sun { background: var(--tc-red); }
-      .tc-weekday-cell.sat { background: var(--tc-saturday); }
+      .tc-desk-shell.tc-tone-dark .tc-weekday-cell { background: #1E3A8A; }
+      .tc-weekday-cell.sun { background: #C4101A !important; }
+      .tc-weekday-cell.sat { background: #2563EB !important; }
       .tc-weekday-zh {
         font-family: 'Noto Sans TC', sans-serif;
         font-size: 0.75rem;
@@ -767,8 +914,8 @@
       }
       .tc-day-cell.mode-select { cursor: pointer; }
       .tc-day-cell.mode-select:hover {
-        background: #FFFBEB;
-        box-shadow: 0 4px 12px rgba(23, 46, 122, 0.12);
+        background: var(--tc-hover-cell);
+        box-shadow: 0 4px 12px rgba(23, 46, 122, 0.14);
       }
       .tc-day-cell.is-today {
         border: 3.5px solid var(--tc-red);
@@ -810,7 +957,7 @@
         font-family: 'Noto Sans TC', sans-serif;
         font-size: 0.66rem;
         font-weight: 700;
-        color: #475569;
+        color: var(--tc-subtext);
         line-height: 1.15;
         text-align: right;
         padding: 1px 4px;
@@ -821,6 +968,9 @@
         color: var(--tc-red);
         border: 1px solid var(--tc-red);
         background: #FEF2F2;
+      }
+      .tc-desk-shell.tc-tone-dark .tc-chinese-corner.chiew-it {
+        background: rgba(244, 63, 94, 0.18);
       }
       .tc-day-top {
         padding: 4px 6px 3px 6px;
@@ -862,7 +1012,7 @@
       .tc-info-text {
         overflow: hidden;
         text-overflow: ellipsis;
-        color: #475569;
+        color: var(--tc-subtext);
       }
       .tc-info-text.is-red { color: var(--tc-red); font-weight: 800; }
       .tc-info-text.is-bold { font-weight: 700; color: var(--tc-navy); }
@@ -913,7 +1063,7 @@
       .tc-note-snippet {
         font-size: 0.66rem;
         font-weight: 700;
-        color: #1E293B;
+        color: var(--tc-ink);
         line-height: 1.2;
         overflow: hidden;
         display: -webkit-box;
@@ -972,8 +1122,8 @@
         width: 48px;
         height: 48px;
         border-radius: 12px;
-        border: 1.5px solid #CBD5E1;
-        background: #F8FAFC;
+        border: 1.5px solid var(--tc-tool-border);
+        background: var(--tc-tool-bg);
         color: var(--tc-ink);
         display: flex;
         flex-direction: column;
@@ -987,7 +1137,7 @@
       }
       .tc-tool-btn:hover:not(:disabled) {
         border-color: var(--tc-navy);
-        background: #EEF2FF;
+        background: var(--tc-hover-cell);
       }
       .tc-tool-btn:disabled {
         opacity: 0.38;
@@ -1013,12 +1163,12 @@
       }
       .tc-daysheet-card {
         background: var(--tc-paper, #FFFFFF);
-        color: #1B2130;
+        color: var(--tc-ink, #1B2130);
         width: 100%;
         max-width: 980px;
         max-height: 93vh;
         border-radius: 18px;
-        border: 2px solid #9AA6C8;
+        border: 2px solid var(--tc-grid-line, #9AA6C8);
         box-shadow: 0 25px 60px rgba(0, 0, 0, 0.45);
         display: flex;
         flex-direction: column;
@@ -1040,6 +1190,17 @@
         border-radius: 12px;
         overflow: hidden;
         touch-action: none;
+      }
+      html[data-ttmk-tone="dark"] .tc-ruled-notepad {
+        background-color: #0F172A;
+        background-image: repeating-linear-gradient(
+          to bottom,
+          transparent 0px,
+          transparent 35px,
+          #334155 35px,
+          #334155 36px
+        );
+        border-color: #334155;
       }
 
       @media print {
@@ -1070,6 +1231,16 @@
     return { color: '#1A1A1A', width: 2.4 };
   }
 
+  function adaptInkColorForActiveTheme(hex) {
+    const c = String(hex || '#1A1A1A').toUpperCase();
+    if (!isDeskDarkMode()) return c;
+    // In Dark Mode, render black ink as crisp chalk-white & boost blue/red contrast without mutating saved data
+    if (c === '#1A1A1A' || c === '#000000' || c === '#111111') return '#F8FAFC';
+    if (c === '#1546B0') return '#60A5FA';
+    if (c === '#C81E28') return '#FF6B7A';
+    return c;
+  }
+
   function drawNormalizedStrokesOnCanvas(canvas, strokes) {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -1089,8 +1260,9 @@
     for (const s of strokes) {
       const pts = s.pts;
       if (!pts || pts.length === 0) continue;
-      ctx.strokeStyle = s.color || '#1A1A1A';
-      ctx.fillStyle = s.color || '#1A1A1A';
+      const drawCol = adaptInkColorForActiveTheme(s.color || '#1A1A1A');
+      ctx.strokeStyle = drawCol;
+      ctx.fillStyle = drawCol;
       ctx.lineWidth = s.width || 2.2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -1350,8 +1522,11 @@
       `;
     }
 
+    const activeTone = getActiveDeskTone();
+    const activeBri = getActiveDeskBrightness();
+
     mount.innerHTML = `
-      <div class="tc-desk-shell ${CalState.nightPaperMode ? 'tc-night-paper' : ''} ${CalState.fullscreenDesk ? 'tc-fullscreen' : ''}">
+      <div id="tcDeskShellRoot" class="tc-desk-shell tc-tone-${activeTone} ${CalState.nightPaperMode && activeTone === 'daylight' ? 'tc-night-paper' : ''} ${CalState.fullscreenDesk ? 'tc-fullscreen' : ''}">
         <!-- Desk Calendar Top Header -->
         <div class="tc-header-bar">
           <div class="flex items-center gap-2 flex-wrap">
@@ -1384,31 +1559,78 @@
             <button type="button" class="tc-nav-btn ${CalState.showTtmkOverlay ? 'active-toggle' : ''}" onclick="window.TTMKThaiCalendar.toggleTtmkOverlay()" title="แสดง/ซ่อน สรุปยอดตรวจแอลกอฮอล์ ตรวจรถ 6 ล้อ และแจ้งซ่อม TTMK">
               <span>🚛 ข้อมูล TTMK</span>
             </button>
-            <button type="button" class="tc-nav-btn ${CalState.nightPaperMode ? 'active-toggle' : ''}" onclick="window.TTMKThaiCalendar.toggleNightPaper()" title="โหมดกระดาษถนอมสายตา">
+            <button type="button" class="tc-nav-btn ${activeTone === 'warm-paper' ? 'active-toggle' : ''}" onclick="window.TTMKThaiCalendar.toggleNightPaper()" title="โหมดกระดาษอุ่นถนอมสายตา">
               <i class="fa-solid fa-eye"></i> <span>ถนอมสายตา</span>
             </button>
             <button type="button" class="tc-nav-btn" onclick="window.TTMKThaiCalendar.speakUpcomingReminders()" title="อ่านเสียงเตือนวันพระ วันหยุด และนัดหมายวันนี้/พรุ่งนี้">
-              <i class="fa-solid fa-volume-high text-amber-600"></i> <span>เตือนเสียง</span>
+              <i class="fa-solid fa-volume-high text-amber-500"></i> <span>เตือนเสียง</span>
             </button>
             <button type="button" class="tc-nav-btn" onclick="window.TTMKThaiCalendar.openHolidayEditor()" title="เพิ่ม/แก้ไข วันหยุดบริษัท หรือวันหยุดพิเศษ">
-              <i class="fa-solid fa-calendar-plus text-rose-600"></i> <span>วันหยุด</span>
+              <i class="fa-solid fa-calendar-plus text-rose-500"></i> <span>วันหยุด</span>
             </button>
             <button type="button" class="tc-nav-btn" onclick="window.TTMKThaiCalendar.openBackupModal()" title="สำรองและกู้คืนข้อมูลลายมือ สติกเกอร์ และนัดหมาย">
-              <i class="fa-solid fa-floppy-disk text-emerald-700"></i> <span>สำรองข้อมูล</span>
+              <i class="fa-solid fa-floppy-disk text-emerald-600"></i> <span>สำรองข้อมูล</span>
             </button>
             <button type="button" class="tc-nav-btn" onclick="window.print()" title="พิมพ์ปฏิทินตั้งโต๊ะ A4">
-              <i class="fa-solid fa-print"></i>
+              <span>🖨️ พิมพ์</span>
             </button>
             <button type="button" class="tc-nav-btn ${CalState.fullscreenDesk ? 'active-toggle' : ''}" onclick="window.TTMKThaiCalendar.toggleFullscreenDesk()" title="ขยายเต็มหน้าจอแบบปฏิทินตั้งโต๊ะ">
-              <i class="fa-solid ${CalState.fullscreenDesk ? 'fa-compress' : 'fa-expand'}"></i>
+              <span>${CalState.fullscreenDesk ? '🗗 ย่อจอ' : '⛶ เต็มจอ'}</span>
             </button>
           </div>
         </div>
 
+        <!-- Inline 5-Step Color-Tone & Brightness Gradient Bar (ปุ่มไล่ระดับแสงสีบนหัวปฏิทิน) -->
+        <div class="tc-tone-gradient-bar tc-no-print">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-extrabold mr-1" style="color:var(--tc-ink);">🎨 ปุ่มไล่ระดับแสงสี:</span>
+            <button type="button" data-tc-tone="dark" onclick="window.TTMKThaiCalendar.setDisplayTone('dark')"
+                    style="background:#0B1120; color:#F8FAFC;"
+                    class="tc-tone-step-btn ${activeTone === 'dark' ? 'is-active' : ''}">
+              <span>🌙 โทนมืด</span>
+            </button>
+            <button type="button" data-tc-tone="soft-dim" onclick="window.TTMKThaiCalendar.setDisplayTone('soft-dim')"
+                    style="background:#CFD9E6; color:#0F172A;"
+                    class="tc-tone-step-btn ${activeTone === 'soft-dim' ? 'is-active' : ''}">
+              <span>🌇 ซอฟต์ลดแสง</span>
+            </button>
+            <button type="button" data-tc-tone="warm-paper" onclick="window.TTMKThaiCalendar.setDisplayTone('warm-paper')"
+                    style="background:#FAF3E0; color:#451A03;"
+                    class="tc-tone-step-btn ${activeTone === 'warm-paper' ? 'is-active' : ''}">
+              <span>📜 ถนอมสายตา</span>
+            </button>
+            <button type="button" data-tc-tone="daylight" onclick="window.TTMKThaiCalendar.setDisplayTone('daylight')"
+                    style="background:#F8FAFC; color:#0F172A;"
+                    class="tc-tone-step-btn ${activeTone === 'daylight' ? 'is-active' : ''}">
+              <span>🌤️ โทนสว่าง</span>
+            </button>
+            <button type="button" data-tc-tone="ultra-bright" onclick="window.TTMKThaiCalendar.setDisplayTone('ultra-bright')"
+                    style="background:#FFFFFF; color:#020617;"
+                    class="tc-tone-step-btn ${activeTone === 'ultra-bright' ? 'is-active' : ''}">
+              <span>☀️ สว่างพิเศษ</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-extrabold" style="color:var(--tc-ink);">🔆 ความสว่าง:</span>
+            <button type="button" onclick="window.TTMKThaiCalendar.stepBrightness(-5)"
+                    class="px-2 py-0.5 rounded-lg border text-xs font-extrabold"
+                    style="background:var(--tc-paper); color:var(--tc-ink); border-color:var(--tc-grid-line);">-</button>
+            <input type="range" id="tcInlineBrightnessSlider" min="65" max="140" step="1" value="${activeBri}"
+                   oninput="window.TTMKThaiCalendar.setBrightness(this.value)"
+                   class="w-28 sm:w-36 accent-blue-600 cursor-pointer h-2">
+            <button type="button" onclick="window.TTMKThaiCalendar.stepBrightness(5)"
+                    class="px-2 py-0.5 rounded-lg border text-xs font-extrabold"
+                    style="background:var(--tc-paper); color:var(--tc-ink); border-color:var(--tc-grid-line);">+</button>
+            <span id="tcInlineBrightnessLabel" class="text-xs font-mono font-extrabold px-2 py-0.5 rounded bg-blue-600 text-white min-w-[46px] text-center">${activeBri}%</span>
+          </div>
+        </div>
+
         <!-- Active Mode Notice Strip -->
-        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 mb-2 rounded-xl bg-white/85 border border-slate-300 text-xs tc-no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 mb-2 rounded-xl text-xs tc-no-print"
+             style="background:var(--tc-notice-bg); border:1px solid var(--tc-notice-border);">
           <div class="flex items-center gap-3 flex-wrap">
-            <span class="font-extrabold text-[#172E7A]">
+            <span class="font-extrabold" style="color:var(--tc-navy);">
               ${CalState.activeTool === 'select'
                 ? '👆 โหมดแตะช่องวัน: คลิกที่ช่องวันใดก็ได้เพื่อเปิด "กระดาษขยายรายวัน" จดงาน ติดสติกเกอร์ หรือดูประวัติตรวจรถ TTMK'
                 : CalState.activeTool === 'sticker'
@@ -1418,10 +1640,10 @@
                     : '🖊️ โหมดเขียนลายมือบนช่องวัน: ใช้เมาส์ ปากกา Stylus หรือนิ้วเขียนลงในช่องวันได้โดยตรง (สลับเป็น 👆 เมื่อต้องการคลิกขยายวัน)'}
             </span>
           </div>
-          <div class="flex items-center gap-3 text-[11px] font-bold text-slate-600">
-            <span>🪷 วันพระเดือนนี้: <b class="text-[#C4101A]">${wanPhraCount} วัน</b></span>
-            <span>🎌 วันหยุด: <b class="text-[#C4101A]">${holidayCount} วัน</b></span>
-            <a href="https://github.com/somboonsrs/thai-calendar" target="_blank" rel="noopener" class="text-blue-700 hover:underline">
+          <div class="flex items-center gap-3 text-[11px] font-bold" style="color:var(--tc-subtext);">
+            <span>🪷 วันพระเดือนนี้: <b style="color:var(--tc-red);">${wanPhraCount} วัน</b></span>
+            <span>🎌 วันหยุด: <b style="color:var(--tc-red);">${holidayCount} วัน</b></span>
+            <a href="https://github.com/somboonsrs/thai-calendar" target="_blank" rel="noopener" style="color:var(--tc-navy);" class="hover:underline">
               ต้นแบบ: Thai Calendar (Apache-2.0)
             </a>
           </div>
@@ -1804,9 +2026,32 @@
     },
 
     toggleNightPaper() {
-      CalState.nightPaperMode = !CalState.nightPaperMode;
+      const cur = getActiveDeskTone();
+      const next = cur === 'warm-paper' ? 'daylight' : 'warm-paper';
+      this.setDisplayTone(next);
+    },
+
+    setDisplayTone(preset) {
+      CalState.nightPaperMode = (preset === 'warm-paper');
       saveStore();
-      renderThaiDeskCalendar();
+      if (window.TTMKDisplayTone && typeof window.TTMKDisplayTone.setPreset === 'function') {
+        window.TTMKDisplayTone.setPreset(preset);
+      } else {
+        document.documentElement.setAttribute('data-ttmk-tone', preset);
+        renderThaiDeskCalendar();
+      }
+    },
+
+    setBrightness(val) {
+      if (window.TTMKDisplayTone && typeof window.TTMKDisplayTone.setSlider === 'function') {
+        window.TTMKDisplayTone.setSlider('brightness', val);
+      }
+    },
+
+    stepBrightness(delta) {
+      if (window.TTMKDisplayTone && typeof window.TTMKDisplayTone.stepBrightness === 'function') {
+        window.TTMKDisplayTone.stepBrightness(delta);
+      }
     },
 
     toggleFullscreenDesk() {
@@ -2231,6 +2476,39 @@
     window.addEventListener('resize', () => {
       if (typeof appState !== 'undefined' && appState.currentTab === 'thai-calendar') {
         renderThaiDeskCalendar();
+      }
+    });
+
+    // Live in-place sync whenever global Display Tone or Brightness Slider changes
+    window.addEventListener('ttmk-tone-changed', (ev) => {
+      const d = (ev && ev.detail) ? ev.detail : {};
+      const shell = document.getElementById('tcDeskShellRoot');
+      if (!shell) return;
+
+      const tone = d.preset || getActiveDeskTone();
+      ['dark', 'soft-dim', 'warm-paper', 'daylight', 'ultra-bright'].forEach((t) => {
+        shell.classList.toggle(`tc-tone-${t}`, t === tone);
+      });
+      shell.classList.toggle('tc-night-paper', tone === 'warm-paper');
+
+      shell.querySelectorAll('[data-tc-tone]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-tc-tone') === tone);
+      });
+
+      const bri = Number(d.brightness) || getActiveDeskBrightness();
+      const sld = document.getElementById('tcInlineBrightnessSlider');
+      if (sld && Number(sld.value) !== bri) sld.value = bri;
+      const lbl = document.getElementById('tcInlineBrightnessLabel');
+      if (lbl) lbl.textContent = `${bri}%`;
+
+      // Repaint ink strokes so black ink automatically flips between dark ink & chalk-white ink
+      shell.querySelectorAll('canvas[data-ink-iso]').forEach((cv) => {
+        const iso = cv.getAttribute('data-ink-iso');
+        drawNormalizedStrokesOnCanvas(cv, CalState.store.cellStrokes[iso] || []);
+      });
+      const sheetCv = document.getElementById('tcDaySheetInkCanvas');
+      if (sheetCv && CalState.activeDaySheetIso) {
+        drawNormalizedStrokesOnCanvas(sheetCv, getDaySheetPageStrokes(CalState.activeDaySheetIso, CalState.activeDaySheetPage));
       }
     });
   }
