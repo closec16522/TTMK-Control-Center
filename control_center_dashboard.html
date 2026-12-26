@@ -1718,9 +1718,10 @@
                      class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-slate-700 dark:text-slate-300">
             </div>
             <div class="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
-              <label class="block font-semibold text-slate-700 dark:text-slate-300">Admin Passcode:</label>
-              <input type="password" readonly value="44Cone38"
-                     class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-slate-700 dark:text-slate-300">
+              <label class="block font-semibold text-slate-700 dark:text-slate-300">Admin Authentication & PDPA Policy:</label>
+              <div class="px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono font-bold">
+                🔒 Verified via GAS Signed HMAC Token • DRIVE_SHARE_POLICY: PRIVATE
+              </div>
             </div>
           </div>
         </div>
@@ -5800,6 +5801,8 @@
       startRealtimeSync();
     });
   </script>
+  <script src="./ttmk-telemetry-pr.js"></script>
+  <script src="./ttmk-rbac-updater.js"></script>
   <script src="./erp_driver_app_control.js"></script>
   <script src="./admin_chat_and_line_oa.js"></script>
   <script src="./admin_docs_ebook_center.js"></script>

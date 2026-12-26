@@ -1,25 +1,33 @@
 /**
- * TTMK Mobile - Driver Edition Service Worker (PWA Offline Shell & Asset Cache)
- * หจก. ทั่วไทยขนส่งมงคล
+ * TTMK Mobile - Driver Edition Service Worker (PWA & Hybrid APK OTA Bundle Updater)
+ * หจก. ทั่วไทยขนส่งมงคล — Supports SKIP_WAITING In-App Update without reinstalling APK
  */
-const CACHE_NAME = 'ttmk-driver-mobile-v2.4.2';
+const CACHE_NAME = 'ttmk-driver-mobile-v2.5.0';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './css/app.css',
+  '../ttmk-telemetry-pr.js',
+  '../ttmk-rbac-updater.js',
   './js/config-and-db.js',
   './js/modules-wizard.js',
   './js/reports-chat-voip.js',
   './js/driver-history-docs-ebook.js',
+  './js/mobile-enterprise-addons.js',
   './js/app-main.js'
 ];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL).catch(() => {}))
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -35,10 +43,13 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Bypass caching for live Google Sheets GViz & Google Apps Script API calls
-  if (url.hostname.includes('script.google.com') ||
-      url.hostname.includes('script.googleusercontent.com') ||
-      url.hostname.includes('docs.google.com')) {
+  // Never cache version.json, Google Sheets GViz, or Google Apps Script API calls
+  if (
+    url.pathname.endsWith('/version.json') ||
+    url.hostname.includes('script.google.com') ||
+    url.hostname.includes('script.googleusercontent.com') ||
+    url.hostname.includes('docs.google.com')
+  ) {
     return;
   }
 

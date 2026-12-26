@@ -130,8 +130,13 @@ function initialSetup() {
     "Defect_Photo_Url", "Parts_Photo_Url", "Finished_Photo_Url", "Remarks"
   ];
   ensureColumnsMatch(mntSheet, mntHeaders, "#0F172A");
-  
-  return "Setup & Column Migration Completed Successfully";
+
+  // 5-11. Provision 7 Enterprise DevOps, Tire, Quarterly Audit & Points Ledger Sheets
+  if (typeof setupEnterprise7Sheets === "function") {
+    setupEnterprise7Sheets(ss);
+  }
+
+  return "Setup & Column Migration Completed Successfully (including 7 Enterprise Sheets)";
 }
 
 function createMaintenanceSheetNow() {
@@ -166,13 +171,15 @@ function initDefaultSystemConfigs(configSheet) {
   var defaults = [
     ["GEMINI_API_KEY", "", "Google Gemini Vision API Key (ระบุคีย์ลับของคุณในช่องนี้ เพื่อเปิดใช้งาน AI)"],
     ["GEMINI_MODEL", "gemini-2.5-flash", "โมเดล Gemini สำหรับประมวลผลรูปภาพ"],
-    ["ADMIN_PASSCODE", "44Cone38", "รหัสผ่านเจ้าหน้าที่สำหรับลงทะเบียนและตั้งค่า"],
+    ["ADMIN_PASSCODE", "", "ตั้งรหัสผ่านแอดมินในชีต System_Config หรือ ScriptProperties เท่านั้น (ไม่ Hardcode ในโค้ด)"],
+    ["VAULT_SPREADSHEET_ID", "", "Spreadsheet ID สำหรับเก็บข้อมูล PDPA ส่วนบุคคล (Registered_Drivers, Points_Ledger, User_Roles)"],
     ["TELEGRAM_BOT_TOKEN", "", "Telegram Bot Token สำหรับส่งการ์ดรายงาน"],
     ["TELEGRAM_CHAT_ID", "", "Telegram Chat ID ของกลุ่ม"],
     ["LINE_CHANNEL_ACCESS_TOKEN", "", "LINE Messaging API Channel Access Token"],
     ["LINE_TARGET_ID", "", "LINE User ID หรือ Group ID สำหรับรับรายงาน"],
     ["LINE_NOTIFY_TOKEN", "", "LINE Notify Token (เดิม)"],
-    ["ALERT_ON_FAIL_ONLY", "false", "แจ้งเตือนเฉพาะเคสไม่ผ่านเท่านั้น (true/false)"]
+    ["ALERT_ON_FAIL_ONLY", "false", "แจ้งเตือนเฉพาะเคสไม่ผ่านเท่านั้น (true/false)"],
+    ["DRIVE_SHARE_POLICY", "PRIVATE", "สิทธิ์โฟลเดอร์หลักฐาน PDPA (PRIVATE | DOMAIN_WITH_LINK)"]
   ];
   
   var nowStr = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
@@ -442,14 +449,26 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
-  // ตรวจสอบรหัสผ่านแอดมินจาก Google Sheet System_Config
+  // Proxy Private Google Drive Image Thumbnail (Prevents HTTP 403 when DRIVE_SHARE_POLICY = PRIVATE)
+  if (action === "proxyDriveImage" && typeof proxyPrivateDriveImageDataUrl === "function") {
+    var proxyRes = proxyPrivateDriveImageDataUrl(e.parameter.fileId || "");
+    return ContentService.createTextOutput(JSON.stringify(proxyRes)).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  // ตรวจสอบรหัสผ่านแอดมินจาก Google Sheet System_Config / ScriptProperties พร้อมออก Signed Session Token
   if (action === "verifyPasscode") {
     var inputPass = (e.parameter.passcode || "").toString().trim();
-    var actualPass = getSystemConfig("ADMIN_PASSCODE", "44Cone38").toString().trim();
-    var isValid = (inputPass !== "" && inputPass === actualPass);
+    var actualPass = (PropertiesService.getScriptProperties().getProperty("ADMIN_PASSCODE") || getSystemConfig("ADMIN_PASSCODE", "")).toString().trim();
+    var isValid = (inputPass !== "" && actualPass !== "" && inputPass === actualPass);
+    var tokObj = (isValid && typeof issueSignedSessionToken === "function")
+      ? issueSignedSessionToken({ userId: "ADM-001", displayName: "Taweesak.kom", role: "ADMIN" }, 43200)
+      : null;
     return ContentService.createTextOutput(JSON.stringify({
       success: true,
-      valid: isValid
+      valid: isValid,
+      role: isValid ? "ADMIN" : null,
+      sessionToken: tokObj ? tokObj.token : "",
+      expiresAtMs: tokObj ? tokObj.expiresAtMs : 0
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -781,9 +800,13 @@ function doPost(e) {
     // ACTION 0.5: ตรวจสอบรหัสผ่านแอดมินจาก Google Sheet System_Config
     // -------------------------------------------------------------
     if (action === "verifyPasscode") {
+      if (typeof authenticateAndIssueToken === "function") {
+        var authRes = authenticateAndIssueToken(payload, typeof getVaultSpreadsheet === "function" ? getVaultSpreadsheet(ss) : ss);
+        return ContentService.createTextOutput(JSON.stringify(authRes)).setMimeType(ContentService.MimeType.JSON);
+      }
       var postPass = (payload.passcode || "").toString().trim();
-      var actualPassPost = getSystemConfig("ADMIN_PASSCODE", "44Cone38").toString().trim();
-      var isPassValid = (postPass !== "" && postPass === actualPassPost);
+      var actualPassPost = (PropertiesService.getScriptProperties().getProperty("ADMIN_PASSCODE") || getSystemConfig("ADMIN_PASSCODE", "")).toString().trim();
+      var isPassValid = (postPass !== "" && actualPassPost !== "" && postPass === actualPassPost);
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         valid: isPassValid
@@ -898,6 +921,26 @@ function doPost(e) {
         message: "ลงทะเบียนพนักงานและบันทึกใบหน้าต้นแบบลง Google Drive สำเร็จ",
         driverId: regDriverId,
         masterFaceUrl: masterFaceUrl
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 1.5: Enterprise Modules (Bug_Logs, PR_Approvals, Tire 6-Wheel, Quarterly Audit, Points_Ledger)
+    // -------------------------------------------------------------
+    if (typeof handleEnterprisePostAction === "function") {
+      var entResult = handleEnterprisePostAction(action, payload, ss, folder);
+      if (entResult !== null) {
+        return ContentService.createTextOutput(JSON.stringify(entResult))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
+    // Guard: Prevent non-alcohol actions (e.g. heartbeats or unknown actions) from creating phantom Alcohol_Logs rows
+    if (action !== "submitAlcoholTest") {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: false,
+        status: "ignored",
+        message: "Unsupported or non-alcohol action: " + action
       })).setMimeType(ContentService.MimeType.JSON);
     }
     

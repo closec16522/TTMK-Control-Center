@@ -574,15 +574,31 @@ const AlcWizard = {
       });
 
       this.close();
+      let alcPtsNote = '';
+      if (overallStatus === 'ผ่านพร้อมปฏิบัติงาน' && window.TTMK_POINTS_ENGINE && drv) {
+        try {
+          const ptsRes = window.TTMK_POINTS_ENGINE.awardPoints({
+            eventType: 'ALCOHOL_CHECK',
+            driverId: drv.driverId,
+            driverName: drv.driverName,
+            vehiclePlate: drv.vehiclePlate,
+            refId: localReport.id
+          });
+          alcPtsNote = ptsRes.created
+            ? ` (🏆 รับคะแนนสะสม +1 แต้ม • รวม ${ptsRes.balance} แต้ม)`
+            : ` (แต้มวันนี้บันทึกแล้ว • รวม ${ptsRes.balance} แต้ม)`;
+        } catch (_) {}
+      }
       await loadMyReportsUI();
       await updateHomeReadinessCards();
+      if (window.MobileEnterpriseAddons) window.MobileEnterpriseAddons.refreshPointsBadge();
 
       Swal.fire({
         icon: overallStatus === 'ผ่านพร้อมปฏิบัติงาน' ? 'success' : 'warning',
         title: `${overallStatus} (${roundLabel})`,
-        text: res.queuedOffline
+        text: (res.queuedOffline
           ? res.message
-          : `บันทึกผลตรวจแอลกอฮอล์และความดัน ${roundLabel} ลงฐานข้อมูลเรียบร้อย (สามารถกดเข้าตรวจรอบถัดไปในวันนี้ได้ตลอดเวลา)`,
+          : `บันทึกผลตรวจแอลกอฮอล์และความดัน ${roundLabel} ลงฐานข้อมูลเรียบร้อย (สามารถกดเข้าตรวจรอบถัดไปในวันนี้ได้ตลอดเวลา)`) + alcPtsNote,
         confirmButtonText: 'รับทราบ'
       });
     } finally {
@@ -1020,8 +1036,24 @@ const TruckWizard = {
     });
 
     this.close();
+    let trkPtsNote = '';
+    if (window.TTMK_POINTS_ENGINE && drv) {
+      try {
+        const ptsRes = window.TTMK_POINTS_ENGINE.awardPoints({
+          eventType: 'TRUCK_INSPECT',
+          driverId: drv.driverId,
+          driverName: drv.driverName,
+          vehiclePlate: drv.vehiclePlate,
+          refId: localReport.id
+        });
+        trkPtsNote = ptsRes.created
+          ? `<div style="margin-top:0.45rem; color:#059669; font-weight:800;">🏆 รับคะแนนสะสม +1 แต้ม (รวม ${ptsRes.balance} แต้ม)</div>`
+          : `<div style="margin-top:0.45rem; color:#64748b; font-weight:700;">ℹ️ รับคะแนนตรวจรถของวันนี้แล้ว (รวม ${ptsRes.balance} แต้ม)</div>`;
+      } catch (_) {}
+    }
     await loadMyReportsUI();
     updateHomeReadinessCards();
+    if (window.MobileEnterpriseAddons) window.MobileEnterpriseAddons.refreshPointsBadge();
 
     const dailyUrl = res.data && res.data.pdfUrl && String(res.data.pdfUrl).startsWith('http') ? res.data.pdfUrl : '';
     const monthlyUrl = res.data && res.data.monthlyPdfUrl && String(res.data.monthlyPdfUrl).startsWith('http') ? res.data.monthlyPdfUrl : '';
@@ -1030,9 +1062,10 @@ const TruckWizard = {
       icon: defectCount === 0 ? 'success' : 'warning',
       title: `บันทึกใบตรวจรถสำเร็จ (${overallStatus})`,
       html: res.queuedOffline
-        ? `<div style="font-size:0.9rem;">${res.message}</div>`
+        ? `<div style="font-size:0.9rem;">${res.message}${trkPtsNote}</div>`
         : `<div style="font-size:0.9rem; line-height:1.5;">
             ซิงก์ลง <b>Truck_Inspection_Logs</b> และสร้าง PDF รูปแบบ <b>F-CAM-032_r3</b> ใน Google Drive เรียบร้อยแล้ว
+            ${trkPtsNote}
             ${dailyUrl ? `<div style="margin-top:0.65rem;"><a href="${dailyUrl}" target="_blank" rel="noopener" style="display:inline-block; padding:0.45rem 0.85rem; background:#0284c7; color:#fff; border-radius:0.5rem; text-decoration:none; font-weight:700;">📄 เปิดดูไฟล์ PDF ประจำวัน (Google Drive)</a></div>` : ''}
             ${monthlyUrl ? `<div style="margin-top:0.45rem;"><a href="${monthlyUrl}" target="_blank" rel="noopener" style="display:inline-block; padding:0.45rem 0.85rem; background:#0d9488; color:#fff; border-radius:0.5rem; text-decoration:none; font-weight:700;">📊 เปิดดูรายงานสรุปรายเดือน (แนวนอน)</a></div>` : ''}
           </div>`,
@@ -1290,24 +1323,50 @@ const AdminReg = {
   async promptAndOpen() {
     const { value: pass } = await Swal.fire({
       title: 'โหมดเจ้าหน้าที่ (Admin Only)',
-      text: 'กรอกรหัสผ่านเจ้าหน้าที่เพื่อลงทะเบียน พขร. ใหม่และถ่ายใบหน้าต้นแบบ (รหัสทดสอบ: 44Cone38 หรือ 12345)',
+      text: 'กรอกรหัสผ่านเจ้าหน้าที่เพื่อตรวจสอบสิทธิ์ผ่าน GAS Signed Session Token (ไม่เก็บ Hardcoded Passcode บนเครื่อง)',
       input: 'password',
-      inputPlaceholder: 'รหัสผ่าน Admin',
+      inputPlaceholder: 'รหัสผ่าน Admin (System_Config)',
       showCancelButton: true,
-      confirmButtonText: 'ตรวจสอบสิทธิ์',
+      confirmButtonText: 'ตรวจสอบสิทธิ์ผ่าน GAS',
       cancelButtonText: 'ยกเลิก'
     });
     if (!pass) return;
 
-    let valid = pass.trim() === '44Cone38' || pass.trim() === '12345';
-    if (!valid && navigator.onLine) {
+    let valid = false;
+    if (navigator.onLine) {
       try {
-        const r = await fetch(`${TTMK_CONFIG.GAS_ALCOHOL_URL}?action=verifyPasscode&passcode=${encodeURIComponent(pass.trim())}`);
-        if (r.ok) {
-          const j = await r.json();
-          if (j && j.valid === true) valid = true;
+        const postRes = await fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'AUTH_LOGIN_SESSION', passcode: pass.trim() })
+        });
+        if (postRes.ok) {
+          const pj = await postRes.json();
+          if (pj && pj.valid === true) {
+            valid = true;
+            if (window.TTMK_GUARD && pj.sessionToken) {
+              window.TTMK_GUARD.setActiveSession({
+                userId: (pj.user && pj.user.userId) || 'ADM-001',
+                displayName: (pj.user && pj.user.displayName) || 'Taweesak.kom',
+                role: pj.role || 'ADMIN',
+                signed: true,
+                token: pj.sessionToken,
+                exp: pj.expiresAtMs
+              });
+            }
+          }
+        }
+        if (!valid) {
+          const r = await fetch(`${TTMK_CONFIG.GAS_ALCOHOL_URL}?action=verifyPasscode&passcode=${encodeURIComponent(pass.trim())}`);
+          if (r.ok) {
+            const j = await r.json();
+            if (j && j.valid === true) valid = true;
+          }
         }
       } catch (e) {}
+    } else {
+      Swal.fire({ icon: 'warning', title: 'ต้องเชื่อมต่ออินเทอร์เน็ตเพื่อยืนยันสิทธิ์ Admin กับเซิร์ฟเวอร์ GAS' });
+      return;
     }
 
     if (!valid) {

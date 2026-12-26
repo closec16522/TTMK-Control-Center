@@ -122,12 +122,71 @@
         img.src = localUrl;
         return;
       }
-      // Step 3: Final fallback to canvas
-      if (fallbackSrc) {
+      // Step 3: Private Drive Proxy Stream via Unified GAS Gateway (Prevents 403 when DRIVE_SHARE_POLICY = PRIVATE)
+      if (step <= 3 && driveId && driveId !== '-' && img.dataset.proxyTried !== '1') {
         img.dataset.retryStep = "4";
+        img.dataset.proxyTried = "1";
+        window.fetchPrivateDriveThumbViaGas(driveId).then(function(proxyDataUrl) {
+          if (proxyDataUrl) {
+            img.src = proxyDataUrl;
+          } else if (fallbackSrc) {
+            img.src = fallbackSrc;
+          }
+        });
+        return;
+      }
+      // Step 4: Final fallback to canvas / avatar SVG
+      if (fallbackSrc) {
+        img.dataset.retryStep = "5";
         img.src = fallbackSrc;
       }
     };
+
+    window.__TTMK_DRIVE_PROXY_CACHE__ = {};
+    window.extractGoogleDriveFileId = function(url) {
+      if (!url || typeof url !== 'string') return '';
+      const m = url.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+                url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+                url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      return (m && m[1]) ? m[1].split('=')[0] : '';
+    };
+
+    window.fetchPrivateDriveThumbViaGas = async function(fileId) {
+      if (!fileId) return '';
+      if (window.__TTMK_DRIVE_PROXY_CACHE__[fileId]) return window.__TTMK_DRIVE_PROXY_CACHE__[fileId];
+      const gasUrl = (window.CONFIG && (window.CONFIG.GAS_URL || window.CONFIG.GAS_ALCOHOL_URL)) ||
+        'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
+      try {
+        const resp = await fetch(gasUrl + '?action=proxyDriveImage&fileId=' + encodeURIComponent(fileId));
+        if (resp.ok) {
+          const j = await resp.json();
+          if (j && j.success && j.dataUrl) {
+            window.__TTMK_DRIVE_PROXY_CACHE__[fileId] = j.dataUrl;
+            return j.dataUrl;
+          }
+        }
+      } catch (_) {}
+      return '';
+    };
+
+    // Global capture listener for profile/face avatars hitting 403 under PRIVATE Drive Share Policy
+    document.addEventListener('error', function(ev) {
+      const el = ev && ev.target;
+      if (!el || el.tagName !== 'IMG' || el.dataset.retryStep) return;
+      const fid = window.extractGoogleDriveFileId(el.src);
+      if (!fid || el.dataset.globalProxyTried === '1') return;
+      el.dataset.globalProxyTried = '1';
+      window.fetchPrivateDriveThumbViaGas(fid).then(function(dataUrl) {
+        if (dataUrl) {
+          el.src = dataUrl;
+        } else {
+          const initials = (el.alt || 'TT').slice(0, 3).toUpperCase();
+          el.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><rect width="160" height="160" rx="28" fill="#1e3a8a"/><text x="80" y="92" font-family="sans-serif" font-size="36" font-weight="bold" fill="#ffffff" text-anchor="middle">' + initials + '</text></svg>'
+          );
+        }
+      });
+    }, true);
   </script>
 
   <!-- SweetAlert2 -->
@@ -486,100 +545,114 @@
     <nav class="flex-1 p-3 space-y-1 overflow-y-auto">
       
       <!-- 1. ภาพรวมระบบ (Overview) -->
-      <button onclick="switchTab('overview')" id="nav-overview" class="sidebar-item active">
+      <button onclick="switchTab('overview')" id="nav-overview" data-menu-key="overview" class="sidebar-item active">
         <i class="fa-solid fa-chart-pie w-5 text-center mr-2"></i>
         <span class="flex-1 text-left">1. ภาพรวม (Overview)</span>
       </button>
 
       <!-- 2. ศูนย์ตรวจสอบความปลอดภัย TSM Safety Oversight (Executive Overview) -->
-      <button onclick="switchTab('tsm')" id="nav-tsm" class="sidebar-item">
+      <button onclick="switchTab('tsm')" id="nav-tsm" data-menu-key="tsm" class="sidebar-item">
         <i class="fa-solid fa-shield-halved w-5 text-center mr-2 text-blue-600"></i>
         <span class="flex-1 text-left">2. ภาพรวม TSM Oversight</span>
         <span class="bg-blue-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">Executive</span>
       </button>
 
       <!-- 2.1 ข้อมูลการตรวจวัดแอลกอฮอล์และความดัน (Alcohol_Logs) -->
-      <button onclick="switchTab('alcohol-logs')" id="nav-alcohol-logs" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('alcohol-logs')" id="nav-alcohol-logs" data-menu-key="reports" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-wine-bottle w-4 text-center mr-2 text-rose-500 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left">2.1 แอลกอฮอล์ & ความดัน</span>
         <span class="bg-rose-500/10 text-rose-600 dark:text-rose-400 text-[9px] font-bold px-1.5 py-0.2 rounded-full">Live</span>
       </button>
 
       <!-- 2.2 ข้อมูลการตรวจสอบรถบรรทุก 6 ล้อ (Truck_Inspection_Logs) -->
-      <button onclick="switchTab('truck-logs')" id="nav-truck-logs" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('truck-logs')" id="nav-truck-logs" data-menu-key="reports" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-truck-ramp-box w-4 text-center mr-2 text-amber-500 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left">2.2 ตรวจสภาพรถ 6 ล้อ</span>
         <span class="bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[9px] font-bold px-1.5 py-0.2 rounded-full">F-CAM</span>
       </button>
 
       <!-- 2.3 ประวัติแจ้งซ่อมบำรุง & บิลค่าซ่อม (Maintenance_log) -->
-      <button onclick="switchTab('maintenance-logs')" id="nav-maintenance-logs" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('maintenance-logs')" id="nav-maintenance-logs" data-menu-key="reports" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-screwdriver-wrench w-4 text-center mr-2 text-indigo-500 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left">2.3 ประวัติแจ้งซ่อมบำรุง</span>
         <span class="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-[9px] font-bold px-1.5 py-0.2 rounded-full border border-indigo-500/20">บิลค่าซ่อม</span>
       </button>
 
+      <!-- 2.4 ระบบเก็บข้อมูลยาง 6 เส้น & ประวัติสลับ/เปลี่ยนยาง (Tire_Inventory & Tire_Swap_Logs) -->
+      <button onclick="switchTab('tire-lifecycle')" id="nav-tire-lifecycle" data-menu-key="tire" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-circle-dot w-4 text-center mr-2 text-amber-600 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">2.4 ข้อมูลยาง 6 เส้น & สลับยาง</span>
+        <span class="bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[8.5px] font-extrabold px-1.5 py-0.2 rounded font-mono">6-TIRE</span>
+      </button>
+
+      <!-- 2.5 ระบบตรวจอุปกรณ์ติดรถทุก 3 เดือน / 90 วัน (Quarterly_Audit) -->
+      <button onclick="switchTab('quarterly-audit')" id="nav-quarterly-audit" data-menu-key="quarterly" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-clipboard-check w-4 text-center mr-2 text-emerald-600 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">2.5 ตรวจอุปกรณ์ติดรถ (3 เดือน)</span>
+        <span class="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[8.5px] font-extrabold px-1.5 py-0.2 rounded font-mono">90-DAY</span>
+      </button>
+
       <!-- 3. ตั้งเบิก & ค่าน้ำมัน -->
-      <button onclick="switchTab('billing')" id="nav-billing" class="sidebar-item">
+      <button onclick="switchTab('billing')" id="nav-billing" data-menu-key="billing" class="sidebar-item">
         <i class="fa-solid fa-file-invoice-dollar w-5 text-center mr-2 text-emerald-500"></i>
         <span class="flex-1 text-left">3. ตรวจสอบค่าน้ำมัน & สรุป</span>
       </button>
 
       <!-- 3.1 นำเข้าไฟล์ตั้งเบิก แยก Feed & ประเภทไฟล์ -->
-      <button onclick="switchTab('import-billing')" id="nav-import-billing" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('import-billing')" id="nav-import-billing" data-menu-key="billing" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-file-excel w-4 text-center mr-2 text-emerald-600 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left">3.1 นำเข้าไฟล์ตั้งเบิก (แยก Feed)</span>
         <span class="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[9px] font-bold px-1.5 py-0.2 rounded-full border border-emerald-500/20">วางบิล/ยอดวิ่ง</span>
       </button>
 
       <!-- 4. ข้อมูลกองรถ (ดีเซล/EV) & ทะเบียนคนขับรถจริง (ERP) -->
-      <button onclick="switchTab('fleet')" id="nav-fleet" class="sidebar-item">
+      <button onclick="switchTab('fleet')" id="nav-fleet" data-menu-key="fleet" class="sidebar-item">
         <i class="fa-solid fa-truck-front w-5 text-center mr-2 text-cyan-500"></i>
         <span class="flex-1 text-left">4. กองรถ & พขร. (ERP)</span>
         <span id="sidebarDriverBadge" class="bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-[9px] font-bold px-1.5 py-0.2 rounded-full">20</span>
       </button>
 
       <!-- 5. พลังงาน & ESG -->
-      <button onclick="switchTab('esg')" id="nav-esg" class="sidebar-item">
+      <button onclick="switchTab('esg')" id="nav-esg" data-menu-key="esg" class="sidebar-item">
         <i class="fa-solid fa-leaf w-5 text-center mr-2 text-emerald-500"></i>
         <span class="flex-1 text-left">5. พลังงาน & ESG</span>
       </button>
 
       <!-- 6. วางแผนการเดินรถ & จุดพักตามกฎหมาย (Route & Trip Planning) -->
-      <button onclick="switchTab('route-planning')" id="nav-route-planning" class="sidebar-item">
+      <button onclick="switchTab('route-planning')" id="nav-route-planning" data-menu-key="route-planning" class="sidebar-item">
         <i class="fa-solid fa-route w-5 text-center mr-2 text-blue-500"></i>
         <span class="flex-1 text-left">6. วางแผนการเดินรถ & จุดพัก</span>
         <span class="bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[9px] font-bold px-1.5 py-0.2 rounded-full border border-blue-500/20">My Maps</span>
       </button>
 
       <!-- 7. ปฏิทินจัดคิวรถ -->
-      <button onclick="switchTab('dispatch')" id="nav-dispatch" class="sidebar-item">
+      <button onclick="switchTab('dispatch')" id="nav-dispatch" data-menu-key="dispatch" class="sidebar-item">
         <i class="fa-solid fa-calendar-days w-5 text-center mr-2 text-amber-500"></i>
         <span class="flex-1 text-left">7. ปฏิทินจัดคิวรถ</span>
       </button>
 
       <!-- 7.1 ปฏิทินไทยตั้งโต๊ะเขียนด้วยลายมือ (Thai Handwriting Desk Calendar) -->
-      <button onclick="switchTab('thai-calendar')" id="nav-thai-calendar" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('thai-calendar')" id="nav-thai-calendar" data-menu-key="thai-calendar" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-pen-nib w-4 text-center mr-2 text-rose-600 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left font-bold">7.1 ปฏิทินไทยตั้งโต๊ะ</span>
         <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 font-mono font-extrabold">วันพระ/เขียนมือ</span>
       </button>
 
       <!-- 8. Driver POD App -->
-      <button onclick="switchTab('driver')" id="nav-driver" class="sidebar-item">
+      <button onclick="switchTab('driver')" id="nav-driver" data-menu-key="driver" class="sidebar-item">
         <i class="fa-solid fa-mobile-screen-button w-5 text-center mr-2 text-indigo-500"></i>
         <span class="flex-1 text-left">8. Driver POD App</span>
       </button>
 
       <!-- 8.1 TTMK Mobile — Phone Simulator & Bug/Error Inspector -->
-      <button onclick="switchTab('mobile-simulator')" id="nav-mobile-simulator" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('mobile-simulator')" id="nav-mobile-simulator" data-menu-key="mobile-simulator" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-bug-slash w-4 text-center mr-2 text-cyan-500 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left">8.1 Phone Simulator & QA</span>
         <span class="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 font-mono font-bold">LIVE</span>
       </button>
 
       <!-- 8.2 Admin Driver Chat & LINE Official Account (PC) -->
-      <button onclick="switchTab('admin-chat')" id="nav-admin-chat" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('admin-chat')" id="nav-admin-chat" data-menu-key="admin-chat" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-comments w-4 text-center mr-2 text-emerald-500 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left font-bold">8.2 แชท พขร. & LINE OA</span>
         <span id="navChatUnreadBadge" class="hidden text-[9px] px-1.5 py-0.5 rounded-full bg-rose-600 text-white font-mono font-bold mr-1">0</span>
@@ -587,16 +660,37 @@
       </button>
 
       <!-- 8.3 Admin Policy Documents, Safety E-Book & Driver/Assistant Sign Matrix -->
-      <button onclick="switchTab('admin-docs')" id="nav-admin-docs" class="sidebar-item pl-7 text-xs flex items-center group">
+      <button onclick="switchTab('admin-docs')" id="nav-admin-docs" data-menu-key="admin-docs" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-book-open-reader w-4 text-center mr-2 text-purple-500 group-hover:scale-110 transition"></i>
         <span class="flex-1 text-left font-bold">8.3 เอกสาร/E-Book & รับทราบ</span>
         <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-600 dark:text-purple-400 font-mono font-extrabold">SIGN</span>
       </button>
 
+      <!-- 8.4 Driver Rewards & Append-Only Points Ledger -->
+      <button onclick="switchTab('driver-rewards')" id="nav-driver-rewards" data-menu-key="rewards" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-trophy w-4 text-center mr-2 text-amber-500 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">8.4 คะแนนสะสม & แลกรางวัล</span>
+        <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono font-extrabold">POINTS</span>
+      </button>
+
       <!-- 9. ตั้งค่า & ผู้ใช้งาน -->
-      <button onclick="switchTab('settings')" id="nav-settings" class="sidebar-item">
+      <button onclick="switchTab('settings')" id="nav-settings" data-menu-key="system_config" class="sidebar-item">
         <i class="fa-solid fa-sliders w-5 text-center mr-2 text-slate-500"></i>
         <span class="flex-1 text-left">9. ตั้งค่า & ผู้ใช้งาน</span>
+      </button>
+
+      <!-- 9.1 PR & Release Approval Gate + Bug Report Telemetry -->
+      <button onclick="switchTab('pr-telemetry')" id="nav-pr-telemetry" data-menu-key="pr_gate" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-code-pull-request w-4 text-center mr-2 text-rose-600 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">9.1 PR Gate & Bug Logs</span>
+        <span id="navPrGateBadge" class="text-[9px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono font-extrabold">PR</span>
+      </button>
+
+      <!-- 9.2 RBAC & User Permission Settings (User_Roles + Role_Permissions) -->
+      <button onclick="switchTab('user-permissions')" id="nav-user-permissions" data-menu-key="user_permissions" class="sidebar-item pl-7 text-xs flex items-center group">
+        <i class="fa-solid fa-user-shield w-4 text-center mr-2 text-indigo-600 group-hover:scale-110 transition"></i>
+        <span class="flex-1 text-left font-bold">9.2 ตั้งค่าสิทธิ์ผู้ใช้ (RBAC)</span>
+        <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-mono font-extrabold">ACL</span>
       </button>
 
       <!-- Connected Ecosystem Sub-apps Section -->
@@ -705,6 +799,15 @@
         <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> ECOSYSTEM: ONLINE
         </span>
+
+        <!-- PR & Release Approval Gate Drawer Quick Button -->
+        <button type="button" data-menu-key="pr_gate" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openPrDrawer()"
+                title="เปิดหน้าต่าง PR & Release Approval Gate และ Bug Telemetry สำหรับ Taweesak.kom"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 border border-indigo-300 dark:border-indigo-700 transition">
+          <i class="fa-solid fa-code-pull-request text-[11px] text-indigo-600 dark:text-indigo-400"></i>
+          <span class="hidden md:inline">PR Approval</span>
+          <span id="topPrGateBadge" class="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono font-extrabold">1</span>
+        </button>
 
         <!-- Alcohol App Quick Button -->
         <a href="./Alcohol/index.html" target="_blank"
@@ -881,16 +984,18 @@
           </div>
         </div>
 
-        <!-- Profile Avatar -->
-        <div class="flex items-center space-x-2 pl-1 border-l border-slate-200 dark:border-slate-700">
-          <div class="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-700 to-indigo-700 text-white flex items-center justify-center text-xs font-bold shadow">
+        <!-- Profile Avatar & Active RBAC Role Switcher -->
+        <button type="button" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openQuickRoleOrLoginModal()"
+                title="คลิกเพื่อตรวจสอบสิทธิ์ Signed Session Token หรือจำลองมุมมองสิทธิ์ RBAC"
+                class="flex items-center space-x-2 pl-1.5 pr-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 border-l border-slate-200 dark:border-slate-700 transition">
+          <div id="topProfileInitials" class="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-700 to-indigo-700 text-white flex items-center justify-center text-xs font-bold shadow">
             TK
           </div>
           <div class="hidden xl:block text-left">
-            <span class="text-xs font-bold text-slate-800 dark:text-white block leading-tight">Taweesak.kom</span>
-            <span class="text-[10px] text-slate-400 block leading-tight">Admin/TSM</span>
+            <span id="topProfileName" class="text-xs font-bold text-slate-800 dark:text-white block leading-tight">Taweesak.kom</span>
+            <span id="topProfileRoleBadge" class="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono font-extrabold block leading-tight">👑 ADMIN • v2.5.0</span>
           </div>
-        </div>
+        </button>
 
       </div>
     </header>
@@ -3054,23 +3159,76 @@
       </section>
 
       <!-- ============================================================== -->
-      <!-- TAB 8: ตั้งค่า & ผู้ใช้งาน (System_Config)                      -->
+      <!-- TAB 2.4: Tire 6-Wheel Lifecycle (Tire_Inventory & Tire_Swap_Logs) -->
+      <!-- ============================================================== -->
+      <section id="tab-tire-lifecycle" class="tab-content space-y-4">
+        <div id="entTireLifecycleMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
+      <!-- TAB 2.5: Quarterly Equipment Audit (Every 90 Days / 10 Items)  -->
+      <!-- ============================================================== -->
+      <section id="tab-quarterly-audit" class="tab-content space-y-4">
+        <div id="entQuarterlyAuditMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
+      <!-- TAB 8.4: Driver Rewards & Append-Only Points Ledger            -->
+      <!-- ============================================================== -->
+      <section id="tab-driver-rewards" class="tab-content space-y-4">
+        <div id="entDriverRewardsMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
+      <!-- TAB 9.1: PR & Release Approval Gate + Bug Report Telemetry     -->
+      <!-- ============================================================== -->
+      <section id="tab-pr-telemetry" class="tab-content space-y-4">
+        <div id="entPrTelemetryMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
+      <!-- TAB 9.2: RBAC & User Permission Settings (User_Roles / ACL)    -->
+      <!-- ============================================================== -->
+      <section id="tab-user-permissions" class="tab-content space-y-4">
+        <div id="entRbacPermissionsMount"></div>
+      </section>
+
+      <!-- ============================================================== -->
+      <!-- TAB 9: ตั้งค่า & ความปลอดภัย PDPA / GAS Gateway (System_Config) -->
       <!-- ============================================================== -->
       <section id="tab-settings" class="tab-content space-y-5">
         <div class="glass-panel p-5 space-y-4">
-          <h3 class="font-bold text-base text-slate-800 dark:text-white pb-2 border-b border-slate-100 dark:border-slate-800">
-            การตั้งค่าระบบและคีย์ความปลอดภัย (System_Config)
+          <h3 class="font-bold text-base text-slate-800 dark:text-white pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
+            <span>การตั้งค่าระบบ, สิทธิ์โฟลเดอร์ Google Drive (PDPA) & GAS Signed Session</span>
+            <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-mono font-extrabold">
+              🔒 Hardcoded Passcode Removed • PDPA Compliant
+            </span>
           </h3>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div class="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
-              <label class="block font-semibold text-slate-700 dark:text-slate-300">Spreadsheet ID:</label>
+            <div class="p-3.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+              <label class="block font-extrabold text-slate-700 dark:text-slate-300">Operational Spreadsheet (เฉพาะข้อมูลปฏิบัติการทั่วไป):</label>
               <input type="text" readonly value="1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y"
                      class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-slate-700 dark:text-slate-300">
+              <p class="text-[11px] text-slate-500">
+                ข้อมูลส่วนบุคคล (<code>Registered_Drivers</code>, <code>Face_Descriptor_JSON</code>, <code>Points_Ledger</code>, <code>User_Roles</code>) แยกเก็บใน <b>Private PDPA Vault</b> ผ่าน Unified GAS Gateway เท่านั้น ไม่เปิดอ่านผ่าน GViz
+              </p>
             </div>
-            <div class="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
-              <label class="block font-semibold text-slate-700 dark:text-slate-300">Admin Passcode:</label>
-              <input type="password" readonly value="44Cone38"
-                     class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-slate-700 dark:text-slate-300">
+            <div class="p-3.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+              <label class="block font-extrabold text-slate-700 dark:text-slate-300">Admin Authentication & Google Drive PDPA Policy:</label>
+              <div class="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-mono font-bold space-y-1">
+                <div>• DRIVE_SHARE_POLICY: <b>PRIVATE</b> (ปิด ANYONE_WITH_LINK)</div>
+                <div>• ADMIN_PASSCODE: <b>ตรวจฝั่ง GAS + HMAC-SHA256 Token (TTL 12 ชม.)</b></div>
+              </div>
+              <div class="flex gap-2 pt-1 flex-wrap">
+                <button type="button" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openGasSessionSignInModal()"
+                        class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-extrabold">
+                  🔑 ยืนยันสิทธิ์รับ GAS Signed Token
+                </button>
+                <button type="button" onclick="switchTab('user-permissions')"
+                        class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold">
+                  🛡️ เปิดหน้าตั้งค่าสิทธิ์ RBAC (9.2)
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -12589,10 +12747,13 @@ function closeRoutePlanPrintModal() {
       initRoutePlanning();
     });
   </script>
+  <script src="./ttmk-telemetry-pr.js"></script>
+  <script src="./ttmk-rbac-updater.js"></script>
   <script src="./erp_driver_app_control.js"></script>
   <script src="./admin_chat_and_line_oa.js"></script>
   <script src="./admin_docs_ebook_center.js"></script>
   <script src="./thai_desk_calendar.js"></script>
+  <script src="./enterprise_fleet_ops.js"></script>
 
 </body>
 </html>

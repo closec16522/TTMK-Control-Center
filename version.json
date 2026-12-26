@@ -1,0 +1,9 @@
+{
+  "version": "2.5.0",
+  "versionCode": 27,
+  "mandatory": false,
+  "publishedAt": "2026-12-26T14:40:00+07:00",
+  "notes": "เพิ่มระบบ RBAC & ตั้งค่าสิทธิ์ผู้ใช้งาน (DRIVER / SUPERVISOR / ADMIN) + Unified GAS Gateway & PDPA Vault + ยาง 6 เส้น + ตรวจอุปกรณ์ 90 วัน + คะแนนสะสมแลกรางวัล + อัปเดตแอปผ่าน OTA โดยไม่ต้องลง APK ใหม่",
+  "apkUrl": "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
+  "otaBaseUrl": "https://closec16522.github.io/TTMK-Control-Center"
+}

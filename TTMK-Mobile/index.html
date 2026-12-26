@@ -147,7 +147,13 @@
             <div style="flex:1; min-width:0;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:0.35rem; flex-wrap:wrap;">
                 <strong id="homeDriverName" style="font-size:1.05rem;">-</strong>
-                <span id="homeFuelBadge" class="badge-pill badge-pass">⛽ ดีเซล</span>
+                <div style="display:flex; align-items:center; gap:0.3rem;">
+                  <button type="button" id="homeDriverPointsBadge" onclick="MobileEnterpriseAddons.openRewardsModal()"
+                          class="badge-pill badge-pass" style="cursor:pointer; border:none; background:#fef3c7; color:#92400e; font-weight:800;">
+                    🏆 0 แต้มสะสม
+                  </button>
+                  <span id="homeFuelBadge" class="badge-pill badge-pass">⛽ ดีเซล</span>
+                </div>
               </div>
               <div id="homeDriverMeta" style="font-size:0.85rem; color:var(--text-secondary); font-weight:600; margin-top:0.12rem;">-</div>
             </div>
@@ -211,6 +217,45 @@
               <div>
                 <div style="font-weight:800; font-size:1.04rem;">5. คู่มือความปลอดภัย (E-Book)</div>
                 <span id="homeEbookCountBadge" class="badge-pill badge-pass" style="margin-top:0.2rem; font-size:0.75rem;">เปิดอ่านคู่มือ</span>
+              </div>
+            </div>
+            <i class="fa-solid fa-chevron-right" style="color:var(--text-muted); font-size:1.1rem;"></i>
+          </button>
+
+          <button type="button" id="btnLaunchTires" class="home-clean-tile" onclick="MobileEnterpriseAddons.openTireModal()" style="border-left:6px solid #ca8a04;">
+            <div style="display:flex; align-items:center; gap:0.75rem; min-width:0;">
+              <div class="home-tile-icon" style="background:rgba(202,138,4,0.12); color:#ca8a04;">
+                <i class="fa-solid fa-circle-dot"></i>
+              </div>
+              <div>
+                <div style="font-weight:800; font-size:1.04rem;">6. ข้อมูลยาง 6 เส้น & สลับยาง</div>
+                <span class="badge-pill badge-pass" style="margin-top:0.2rem; font-size:0.75rem;">ถ่ายรูปสดรายเส้นครบ 6 ล้อ</span>
+              </div>
+            </div>
+            <i class="fa-solid fa-chevron-right" style="color:var(--text-muted); font-size:1.1rem;"></i>
+          </button>
+
+          <button type="button" id="btnLaunchQuarterly" class="home-clean-tile" onclick="MobileEnterpriseAddons.openQuarterlyModal()" style="border-left:6px solid #059669;">
+            <div style="display:flex; align-items:center; gap:0.75rem; min-width:0;">
+              <div class="home-tile-icon" style="background:rgba(5,150,105,0.12); color:#059669;">
+                <i class="fa-solid fa-shield-halved"></i>
+              </div>
+              <div>
+                <div style="font-weight:800; font-size:1.04rem;">7. ตรวจอุปกรณ์ติดรถ (ทุก 3 เดือน)</div>
+                <span id="homeQuarterlyStatusBadge" class="badge-pill badge-warn" style="margin-top:0.2rem; font-size:0.75rem;">รอบ 90 วัน • +10 แต้ม</span>
+              </div>
+            </div>
+            <i class="fa-solid fa-chevron-right" style="color:var(--text-muted); font-size:1.1rem;"></i>
+          </button>
+
+          <button type="button" id="btnLaunchRewards" class="home-clean-tile" onclick="MobileEnterpriseAddons.openRewardsModal()" style="border-left:6px solid #e11d48;">
+            <div style="display:flex; align-items:center; gap:0.75rem; min-width:0;">
+              <div class="home-tile-icon" style="background:rgba(225,29,72,0.12); color:#e11d48;">
+                <i class="fa-solid fa-trophy"></i>
+              </div>
+              <div>
+                <div style="font-weight:800; font-size:1.04rem;">8. คะแนนสะสม & แลกของรางวัล</div>
+                <span class="badge-pill badge-pass" style="margin-top:0.2rem; font-size:0.75rem;">ตรวจรถ +1 • เป่าแอลกอฮอล์ +1 • รอบ 3 เดือน +10</span>
               </div>
             </div>
             <i class="fa-solid fa-chevron-right" style="color:var(--text-muted); font-size:1.1rem;"></i>
@@ -1105,14 +1150,64 @@
     <div id="ebookModalBody" style="padding:0.9rem;"></div>
   </div>
 
+  <!-- ======================================================================
+       MODAL DRIVER REWARDS, APPEND-ONLY POINTS LEDGER & REDEMPTION
+       ====================================================================== -->
+  <div id="modal-driver-rewards" class="fullscreen-modal" style="z-index:93;">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:0.98rem;">
+        <i class="fa-solid fa-trophy" style="color:#e11d48;"></i> คะแนนสะสม & แลกของรางวัล
+      </div>
+      <button type="button" class="theme-toggle-btn" onclick="MobileEnterpriseAddons.closeRewardsModal()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+    <div id="driverRewardsModalBody" style="padding:0.9rem;"></div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL MOBILE 6-WHEEL TIRE INVENTORY & SWAP LOGS
+       ====================================================================== -->
+  <div id="modal-mobile-tires" class="fullscreen-modal" style="z-index:93;">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:0.98rem;">
+        <i class="fa-solid fa-circle-dot" style="color:#ca8a04;"></i> ข้อมูลยาง 6 เส้น & สลับยาง
+      </div>
+      <button type="button" class="theme-toggle-btn" onclick="MobileEnterpriseAddons.closeTireModal()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+    <div id="mobileTireModalBody" style="padding:0.9rem;"></div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL MOBILE QUARTERLY EQUIPMENT AUDIT (90 DAYS / +10 POINTS)
+       ====================================================================== -->
+  <div id="modal-mobile-quarterly" class="fullscreen-modal" style="z-index:93;">
+    <div class="wizard-header">
+      <div style="font-weight:800; font-size:0.98rem;">
+        <i class="fa-solid fa-shield-halved" style="color:#059669;"></i> ตรวจอุปกรณ์ติดรถ 3 เดือน
+      </div>
+      <button type="button" class="theme-toggle-btn" onclick="MobileEnterpriseAddons.closeQuarterlyModal()"><i class="fa-solid fa-xmark"></i> ปิด</button>
+    </div>
+    <div id="mobileQuarterlyModalBody" style="padding:0.9rem;"></div>
+  </div>
+
   <!-- Off-screen Corporate A4 PDF Render Staging -->
   <div id="pdf-render-staging" aria-hidden="true"></div>
 
+  <!-- Enterprise Telemetry, PR Gate, RBAC Guard & OTA Bundle Updater -->
+  <script src="../ttmk-telemetry-pr.js"></script>
+  <script src="../ttmk-rbac-updater.js"></script>
+  <script>
+    window.TTMK_VERSION_URL = './version.json';
+    if (window.TTMK_GUARD) {
+      window.TTMK_GUARD.registerRootServiceWorker('./sw.js');
+      setTimeout(function() { window.TTMK_GUARD.checkForAppUpdate(); }, 1800);
+    }
+  </script>
   <!-- Modular App Scripts -->
   <script src="./js/config-and-db.js"></script>
   <script src="./js/modules-wizard.js"></script>
   <script src="./js/reports-chat-voip.js"></script>
   <script src="./js/driver-history-docs-ebook.js"></script>
+  <script src="./js/mobile-enterprise-addons.js"></script>
   <script src="./js/app-main.js"></script>
 </body>
 </html>

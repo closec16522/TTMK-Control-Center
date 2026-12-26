@@ -2632,6 +2632,17 @@
         const result = await res.json();
 
         if (result.status === 'success') {
+          if (window.TTMK_POINTS_ENGINE && registeredDriver) {
+            try {
+              window.TTMK_POINTS_ENGINE.awardPoints({
+                eventType: 'TRUCK_INSPECT',
+                driverId: registeredDriver.id || registeredDriver.driverId || registeredDriver.phone || registeredDriver.name,
+                driverName: registeredDriver.name,
+                vehiclePlate: payload.vehiclePlate,
+                refId: 'CHECKTRUCK_3D_WEB'
+              });
+            } catch (_) {}
+          }
           const hasValidPdf = result.pdfUrl && result.pdfUrl.startsWith('http');
           const pdfLinkHtml = hasValidPdf 
             ? `<a href="${result.pdfUrl}" target="_blank" rel="noopener noreferrer" class="inline-block px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded text-xs shadow">📄 เปิดดูไฟล์ PDF ประจำวัน</a>`
@@ -2694,5 +2705,6 @@
       checkLineInAppBrowser();
     }
   </script>
+  <script src="../ttmk-telemetry-pr.js"></script>
 </body>
 </html>

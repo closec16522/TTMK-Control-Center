@@ -3070,6 +3070,17 @@ async function handleSubmitData() {
 
     if (responseSuccess) {
       if (isOverallPass) {
+        if (window.TTMK_POINTS_ENGINE && appState && appState.driver) {
+          try {
+            window.TTMK_POINTS_ENGINE.awardPoints({
+              eventType: "ALCOHOL_CHECK",
+              driverId: appState.driver.driverId || appState.driver.id || appState.driver.phone,
+              driverName: appState.driver.driverName || appState.driver.name,
+              vehiclePlate: appState.driver.vehiclePlate || appState.driver.plate,
+              refId: "ALCOHOL_WEB"
+            });
+          } catch (_) {}
+        }
         Swal.fire({
           icon: "success",
           title: "บันทึกข้อมูลสำเร็จ!",

@@ -217,30 +217,48 @@
     appState.drivers = Array.from(byId.values());
   }
 
-  // Direct GViz fetch for Registered_Drivers so GitHub Pages gets live drivers without CORS blocks
+  // Unified GAS Gateway fetch for Registered_Drivers (Isolated from public GViz per PDPA Vault Policy)
   async function syncDriversFromGvizDirect() {
-    if (!window.CONFIG || !CONFIG.SPREADSHEET_ID) return;
+    const gasUrl = (window.CONFIG && (CONFIG.GAS_URL || CONFIG.GAS_ALCOHOL_URL)) ||
+      'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
     try {
-      const url = `https://docs.google.com/spreadsheets/d/${CONFIG.SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=Registered_Drivers`;
-      const resp = await fetch(url);
-      if (!resp.ok) return;
-      const txt = await resp.text();
-      const s = txt.indexOf('{');
-      const e = txt.lastIndexOf('}');
-      if (s < 0 || e < 0) return;
-      const json = JSON.parse(txt.substring(s, e + 1));
-      const rows = (json.table && json.table.rows) || [];
-      const parsed = [];
+      const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+      let driversArr = null;
 
-      rows.forEach((r, idx) => {
-        const c = r.c || [];
-        const val = (i) => (c[i] && c[i].v !== null && c[i].v !== undefined ? String(c[i].v).trim() : '');
-        const driverId = val(0);
-        const driverName = val(1);
+      // 1. Primary: POST to Unified GAS Gateway VAULT_LIST_DRIVERS with Signed Session Token
+      try {
+        const postResp = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'VAULT_LIST_DRIVERS', sessionToken })
+        });
+        if (postResp.ok) {
+          const postJson = await postResp.json();
+          if (postJson && Array.isArray(postJson.drivers)) {
+            driversArr = postJson.drivers;
+          }
+        }
+      } catch (_) {}
+
+      // 2. Secondary: GET ?action=listDrivers from GAS Gateway (still routed through GAS, NOT public GViz!)
+      if (!driversArr) {
+        const resp = await fetch(`${gasUrl}?action=listDrivers`);
+        if (!resp.ok) return;
+        const json = await resp.json();
+        if (json && Array.isArray(json.drivers)) {
+          driversArr = json.drivers;
+        }
+      }
+      if (!Array.isArray(driversArr) || driversArr.length === 0) return;
+
+      const parsed = [];
+      driversArr.forEach((d, idx) => {
+        const driverId = String(d.driverId || d.id || '').trim();
+        const driverName = String(d.driverName || d.name || '').trim();
         if (!driverId && !driverName) return;
         if (driverId.toLowerCase() === 'driver_id') return;
 
-        const masterRaw = val(7);
+        const masterRaw = String(d.masterFaceUrl || '');
         let directFace = masterRaw;
         const m = masterRaw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || masterRaw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
         if (m && m[1]) directFace = `https://lh3.googleusercontent.com/d/${m[1]}`;
@@ -248,15 +266,15 @@
         parsed.push({
           driverId: driverId || `DRV-${String(idx + 1).padStart(3, '0')}`,
           driverName: driverName || 'ไม่ระบุชื่อ',
-          email: val(2),
-          phone: val(3),
-          vehiclePlate: val(4),
-          department: val(5) || 'แผนกขนส่งสินค้าทั่วไป',
-          status: val(6) || 'ACTIVE',
+          email: d.email || '',
+          phone: d.phone || '',
+          vehiclePlate: d.vehiclePlate || d.plate || '',
+          department: d.department || 'แผนกขนส่งสินค้าทั่วไป',
+          status: d.status || 'ACTIVE',
           masterFaceUrl: directFace,
-          hasMasterFace: Boolean(directFace && directFace.startsWith('http')),
-          appPin: val(10) || '',
-          appPermissionsJson: val(11) || ''
+          hasMasterFace: Boolean((directFace && directFace.startsWith('http')) || d.hasBiometricTemplate),
+          appPin: d.appPin || '',
+          appPermissionsJson: d.appPermissionsJson || ''
         });
       });
 

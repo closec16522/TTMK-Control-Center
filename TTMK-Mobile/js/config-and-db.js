@@ -6,7 +6,7 @@
  */
 
 const TTMK_CONFIG = {
-  APP_VERSION: '2.4.2',
+  APP_VERSION: '2.5.0',
   COMPANY_NAME: 'หจก. ทั่วไทยขนส่งมงคล',
   COMPANY_SUB: 'TTMK Logistics & TSM Safety Enterprise',
   SPREADSHEET_ID: '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y',
@@ -61,6 +61,36 @@ function createAvatarSvgDataUri(initials, bgHex = '#0284c7') {
     <text x="120" y="211" font-family="sans-serif" font-size="22" font-weight="bold" fill="#38bdf8" text-anchor="middle">${initials}</text>
   </svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
+// Private Drive Image 403 Auto-Proxy Resolver for TTMK-Mobile (DRIVE_SHARE_POLICY = PRIVATE)
+if (typeof document !== 'undefined') {
+  const mobProxyCache = {};
+  document.addEventListener('error', async (ev) => {
+    const img = ev && ev.target;
+    if (!img || img.tagName !== 'IMG' || img.dataset.mobProxyTried === '1') return;
+    const src = String(img.src || '');
+    const m = src.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+              src.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+              src.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (!m || !m[1]) return;
+    const fid = m[1].split('=')[0];
+    img.dataset.mobProxyTried = '1';
+    if (mobProxyCache[fid]) { img.src = mobProxyCache[fid]; return; }
+    try {
+      const r = await fetch(`${TTMK_CONFIG.GAS_ALCOHOL_URL}?action=proxyDriveImage&fileId=${encodeURIComponent(fid)}`);
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.success && j.dataUrl) {
+          mobProxyCache[fid] = j.dataUrl;
+          img.src = j.dataUrl;
+          return;
+        }
+      }
+    } catch (_) {}
+    const drvLabel = (window.MobileState && window.MobileState.driver && window.MobileState.driver.driverId) || 'DRV';
+    img.src = createAvatarSvgDataUri(drvLabel);
+  }, true);
 }
 
 // Generate sample Thai Signature Data URI for instant testing
@@ -577,49 +607,60 @@ async function syncRegisteredDriversFromGoogleSheet() {
     return MobileState.driversList;
   }
   try {
-    const url = `https://docs.google.com/spreadsheets/d/${TTMK_CONFIG.SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=Registered_Drivers`;
-    const resp = await fetch(url);
-    if (!resp.ok) return MobileState.driversList;
-    const text = await resp.text();
-    const sIdx = text.indexOf('{');
-    const eIdx = text.lastIndexOf('}');
-    if (sIdx < 0 || eIdx < 0) return MobileState.driversList;
+    // Route Registered_Drivers lookup via Unified GAS Gateway instead of public GViz (PDPA Vault isolation)
+    const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+    let gasDrivers = null;
+    try {
+      const pRes = await fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'VAULT_LIST_DRIVERS', sessionToken })
+      });
+      if (pRes.ok) {
+        const pj = await pRes.json();
+        if (pj && Array.isArray(pj.drivers)) gasDrivers = pj.drivers;
+      }
+    } catch (_) {}
 
-    const json = JSON.parse(text.substring(sIdx, eIdx + 1));
-    const rows = (json.table && json.table.rows) || [];
+    if (!gasDrivers) {
+      const resp = await fetch(`${TTMK_CONFIG.GAS_ALCOHOL_URL}?action=listDrivers`);
+      if (!resp.ok) return MobileState.driversList;
+      const j = await resp.json();
+      if (j && Array.isArray(j.drivers)) gasDrivers = j.drivers;
+    }
+    if (!Array.isArray(gasDrivers) || gasDrivers.length === 0) return MobileState.driversList;
+
     const customPins = (await TTMK_DB.getKV('custom_driver_pins')) || {};
-
     const fetched = [];
-    rows.forEach((r) => {
-      const c = r.c || [];
-      const val = (i) => (c[i] && c[i].v !== null && c[i].v !== undefined ? String(c[i].v).trim() : '');
-      const driverId = val(0);
-      const driverName = val(1);
+    gasDrivers.forEach((d) => {
+      const driverId = String(d.driverId || d.id || '').trim();
+      const driverName = String(d.driverName || d.name || '').trim();
       if (!driverId && !driverName) return;
       if (driverId.toLowerCase() === 'driver_id') return;
 
-      const email = val(2);
-      const phoneNorm = normalizeThaiPhone(val(3));
-      const plate = val(4) || '70-8899 กทม.';
-      const dept = val(5) || 'แผนกขนส่ง';
-      const status = (val(6) || 'ACTIVE').toUpperCase();
-      const masterFaceRaw = val(7);
-      const sheetPin = val(10);
-      const sheetPermsJson = val(11);
+      const email = String(d.email || '');
+      const phoneNorm = normalizeThaiPhone(d.phone || '');
+      const plate = String(d.vehiclePlate || d.plate || '70-8899 กทม.');
+      const dept = String(d.department || 'แผนกขนส่ง');
+      const status = String(d.status || 'ACTIVE').toUpperCase();
+      const masterFaceRaw = String(d.masterFaceUrl || '');
+      const sheetPin = String(d.appPin || '');
+      const sheetPermsJson = String(d.appPermissionsJson || '');
       let sheetPerms = Object.assign({}, DEFAULT_DRIVER_APP_PERMS);
       if (sheetPermsJson && sheetPermsJson.startsWith('{')) {
         try { sheetPerms = Object.assign(sheetPerms, JSON.parse(sheetPermsJson)); } catch (e) {}
       }
 
+      const last4Hint = String(d.phoneLast4 || '');
       const defaultPin = sheetPin || customPins[driverId.toUpperCase()] ||
-                         (phoneNorm.length >= 4 ? phoneNorm.slice(-4) : '1234');
+                         (phoneNorm.length >= 4 ? phoneNorm.slice(-4) : (last4Hint || '1234'));
       const isEv = plate.includes('8297') || plate.includes('1735') || plate.includes('5079') || plate.includes('5463') || dept.includes('EV');
 
       fetched.push({
         driverId: driverId.toUpperCase(),
         driverName,
         email,
-        phone: phoneNorm || val(3),
+        phone: phoneNorm || String(d.phone || ''),
         pin: defaultPin,
         vehiclePlate: plate,
         fuelType: isEv ? 'EV' : 'ICE',

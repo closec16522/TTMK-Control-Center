@@ -247,7 +247,7 @@ function initDefaultSystemConfigs(configSheet) {
   var defaults = [
     ["GEMINI_API_KEY", "", "Google Gemini Vision API Key (ระบุคีย์ลับของคุณในช่องนี้ เพื่อเปิดใช้งาน AI)"],
     ["GEMINI_MODEL", "gemini-2.5-flash", "โมเดล Gemini สำหรับประมวลผลรูปภาพ"],
-    ["ADMIN_PASSCODE", "44Cone38", "รหัสผ่านเจ้าหน้าที่สำหรับลงทะเบียนและตั้งค่า"],
+    ["ADMIN_PASSCODE", "", "ตั้งรหัสผ่านแอดมินในชีต System_Config หรือ ScriptProperties เท่านั้น"],
     ["TELEGRAM_BOT_TOKEN", "", "Telegram Bot Token สำหรับส่งการ์ดรายงาน"],
     ["TELEGRAM_CHAT_ID", "", "Telegram Chat ID ของกลุ่ม"],
     ["LINE_CHANNEL_ACCESS_TOKEN", "", "LINE Messaging API Channel Access Token"],
@@ -526,8 +526,8 @@ function doGet(e) {
   // ตรวจสอบรหัสผ่านแอดมินจาก Google Sheet System_Config
   if (action === "verifyPasscode") {
     var inputPass = (e.parameter.passcode || "").toString().trim();
-    var actualPass = getSystemConfig("ADMIN_PASSCODE", "44Cone38").toString().trim();
-    var isValid = (inputPass !== "" && inputPass === actualPass);
+    var actualPass = (PropertiesService.getScriptProperties().getProperty("ADMIN_PASSCODE") || getSystemConfig("ADMIN_PASSCODE", "")).toString().trim();
+    var isValid = (inputPass !== "" && actualPass !== "" && inputPass === actualPass);
     return ContentService.createTextOutput(JSON.stringify({
       success: true,
       valid: isValid
@@ -837,8 +837,8 @@ function doPost(e) {
     // -------------------------------------------------------------
     if (action === "verifyPasscode") {
       var postPass = (payload.passcode || "").toString().trim();
-      var actualPassPost = getSystemConfig("ADMIN_PASSCODE", "44Cone38").toString().trim();
-      var isPassValid = (postPass !== "" && postPass === actualPassPost);
+      var actualPassPost = (PropertiesService.getScriptProperties().getProperty("ADMIN_PASSCODE") || getSystemConfig("ADMIN_PASSCODE", "")).toString().trim();
+      var isPassValid = (postPass !== "" && actualPassPost !== "" && postPass === actualPassPost);
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         valid: isPassValid

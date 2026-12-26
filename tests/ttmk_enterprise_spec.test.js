@@ -1,0 +1,314 @@
+/**
+ * ============================================================================
+ * TTMK Enterprise Unit & Integration Test Suite
+ * Run via: node c:\TTMK\tests\ttmk_enterprise_spec.test.js
+ *
+ * Covers:
+ *  1. Points_Ledger Append-Only Idempotency (+1 Alcohol, +1 Truck, +10 Quarterly)
+ *  2. Anti-Point-Farming (Duplicate daily / quarterly submissions blocked)
+ *  3. Reward Redemption Lifecycle (Deducts ONLY on Admin Approve; Reject = 0 deduction)
+ *  4. Hash-Chain Tamper Detection on Points_Ledger
+ *  5. PR Approval Gate & Automatic Deployment Blocker on HIGH Risk PRs
+ *  6. Error Telemetry PDPA Masking (Phones, Emails, Base64 blobs redacted)
+ *  7. 90-Day Quarterly Equipment Audit Countdown Status (PASS / DUE_SOON / OVERDUE)
+ * ============================================================================
+ */
+const assert = require('assert');
+const path = require('path');
+
+const {
+  TTMK_TELEMETRY,
+  TTMK_POINTS_ENGINE,
+  TTMK_AUDIT_CYCLE
+} = require(path.resolve(__dirname, '../ttmk-telemetry-pr.js'));
+const TTMK_GUARD = require(path.resolve(__dirname, '../ttmk-rbac-updater.js'));
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log(`  [PASS] ${name}`);
+}
+
+console.log('=== TTMK Enterprise Unit & Integration Tests ===');
+
+// ---------------------------------------------------------------------------
+// SUITE 1: POINTS LEDGER & IDEMPOTENCY ANTI-FARMING
+// ---------------------------------------------------------------------------
+test('1.1 Daily Alcohol (+1) & Truck (+1) idempotency prevents same-day point farming', () => {
+  TTMK_POINTS_ENGINE.resetForTests();
+
+  // Round 1 alcohol check on 2026-12-26 -> +1 point
+  const r1 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'ALCOHOL_CHECK',
+    driverId: 'DRV-001',
+    driverName: 'วิทวัส สอนพรม',
+    vehiclePlate: '72-8297',
+    date: '2026-12-26'
+  });
+  assert.strictEqual(r1.created, true);
+  assert.strictEqual(r1.entry.idempotencyKey, '2026-12-26_DRV-001_ALCOHOL');
+  assert.strictEqual(r1.balance, 1);
+
+  // Round 2 & Round 3 alcohol check on same day -> allowed operationally, but 0 extra points!
+  const r2 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'ALCOHOL_CHECK',
+    driverId: 'DRV-001',
+    vehiclePlate: '72-8297',
+    date: '2026-12-26'
+  });
+  assert.strictEqual(r2.created, false);
+  assert.strictEqual(r2.duplicateIgnored, true);
+  assert.strictEqual(r2.balance, 1);
+
+  // Truck inspection on same day -> +1 point (total = 2)
+  const t1 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'TRUCK_INSPECT',
+    driverId: 'DRV-001',
+    vehiclePlate: '72-8297',
+    date: '2026-12-26'
+  });
+  assert.strictEqual(t1.created, true);
+  assert.strictEqual(t1.entry.idempotencyKey, '2026-12-26_DRV-001_TRUCK');
+  assert.strictEqual(t1.balance, 2);
+
+  // Duplicate Truck inspection on same day -> ignored (total stays 2)
+  const t2 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'TRUCK_INSPECT',
+    driverId: 'DRV-001',
+    vehiclePlate: '72-8297',
+    date: '2026-12-26'
+  });
+  assert.strictEqual(t2.duplicateIgnored, true);
+  assert.strictEqual(t2.balance, 2);
+});
+
+test('1.2 Quarterly Equipment Audit awards +10 once per quarter per plate', () => {
+  const q1 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'QUARTERLY_AUDIT',
+    driverId: 'DRV-001',
+    vehiclePlate: '72-8297',
+    date: '2026-12-26'
+  });
+  assert.strictEqual(q1.created, true);
+  assert.strictEqual(q1.entry.idempotencyKey, 'QUARTER_2026-Q4_72-8297');
+  assert.strictEqual(q1.balance, 12); // 2 + 10
+
+  // Replay in same quarter Q4 2026 -> blocked
+  const qDup = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'QUARTERLY_AUDIT',
+    driverId: 'DRV-001',
+    vehiclePlate: '72-8297',
+    date: '2026-12-30'
+  });
+  assert.strictEqual(qDup.duplicateIgnored, true);
+  assert.strictEqual(qDup.balance, 12);
+
+  // Next quarter Q1 2027 -> awards +10 (total = 22)
+  const qNext = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'QUARTERLY_AUDIT',
+    driverId: 'DRV-001',
+    vehiclePlate: '72-8297',
+    date: '2027-03-15'
+  });
+  assert.strictEqual(qNext.created, true);
+  assert.strictEqual(qNext.entry.idempotencyKey, 'QUARTER_2027-Q1_72-8297');
+  assert.strictEqual(qNext.balance, 22);
+});
+
+// ---------------------------------------------------------------------------
+// SUITE 2: REWARD REDEMPTION & HASH-CHAIN APPEND-ONLY LEDGER
+// ---------------------------------------------------------------------------
+test('2.1 Redemption holds pending points without deducting confirmed balance until Admin approves', () => {
+  // Current DRV-001 balance is 22. Request Cafe Amazon coupon (15 pts)
+  const req = TTMK_POINTS_ENGINE.requestRedemption({
+    driverId: 'DRV-001',
+    driverName: 'วิทวัส สอนพรม',
+    rewardId: 'RWD-CAFE-50' // 15 pts
+  });
+  assert.strictEqual(req.status, 'PENDING_APPROVAL');
+
+  const sumPending = TTMK_POINTS_ENGINE.getDriverPointsSummary('DRV-001');
+  assert.strictEqual(sumPending.confirmedBalance, 22, 'Confirmed balance MUST NOT deduct while PENDING_APPROVAL');
+  assert.strictEqual(sumPending.pendingReserved, 15);
+  assert.strictEqual(sumPending.availableToRequest, 7);
+
+  // Trying to request another 15-pt reward while only 7 unreserved points remain must throw
+  assert.throws(() => {
+    TTMK_POINTS_ENGINE.requestRedemption({ driverId: 'DRV-001', rewardId: 'RWD-CAFE-50' });
+  }, /คะแนนไม่เพียงพอ/);
+
+  // If Admin REJECTS, 0 points are deducted and reserved points are released back to 22
+  const rejRes = TTMK_POINTS_ENGINE.decideRedemption(req.redemptionId, 'REJECTED', 'Taweesak.kom', 'สินค้าหมดชั่วคราว');
+  assert.strictEqual(rejRes.balanceAfter, 22);
+  assert.strictEqual(TTMK_POINTS_ENGINE.getDriverPointsSummary('DRV-001').availableToRequest, 22);
+
+  // Submit new request and APPROVE -> deducts -15 in Points_Ledger -> confirmedBalance = 7
+  const req2 = TTMK_POINTS_ENGINE.requestRedemption({ driverId: 'DRV-001', rewardId: 'RWD-CAFE-50' });
+  const appRes = TTMK_POINTS_ENGINE.decideRedemption(req2.redemptionId, 'APPROVED', 'Taweesak.kom');
+  assert.strictEqual(appRes.balanceAfter, 7);
+  assert.ok(appRes.redemption.ledgerRefId.startsWith('PTS-'));
+
+  // Double-approving same redemption ID must be idempotent (no second deduction!)
+  const dupApprove = TTMK_POINTS_ENGINE.decideRedemption(req2.redemptionId, 'APPROVED', 'Taweesak.kom');
+  assert.strictEqual(dupApprove.alreadyDecided, true);
+  assert.strictEqual(TTMK_POINTS_ENGINE.getDriverPointsSummary('DRV-001').confirmedBalance, 7);
+});
+
+test('2.2 Append-Only Ledger hash chain detects retroactive point tampering', () => {
+  const integrityOk = TTMK_POINTS_ENGINE.verifyLedgerIntegrity();
+  assert.strictEqual(integrityOk.valid, true);
+
+  // Clone ledger and mutate an old row's pointsDelta from +1 to +999
+  const forged = TTMK_POINTS_ENGINE.loadLedger().map((e) => Object.assign({}, e));
+  forged[0].pointsDelta = 999;
+  const integrityCheck = TTMK_POINTS_ENGINE.verifyLedgerIntegrity(forged);
+  assert.strictEqual(integrityCheck.valid, false);
+  assert.strictEqual(integrityCheck.tamperedIndex, 0);
+});
+
+// ---------------------------------------------------------------------------
+// SUITE 3: PR APPROVAL GATE & HIGH-RISK DEPLOY BLOCKER
+// ---------------------------------------------------------------------------
+test('3.1 Unapproved HIGH risk PR blocks automatic deployment; Admin approval unlocks gate & logs audit', () => {
+  const highPr = TTMK_TELEMETRY.submitChangePR({
+    title: 'Database Migration Points_Ledger',
+    moduleName: 'GAS Core',
+    summary: 'Add append-only protection and idempotency check',
+    riskLevel: 'HIGH',
+    requestedBy: 'CI_BOT'
+  });
+  assert.strictEqual(highPr.status, 'PENDING_APPROVAL');
+
+  const gateBlocked = TTMK_TELEMETRY.canDeployRelease();
+  assert.strictEqual(gateBlocked.allowed, false);
+  assert.ok(gateBlocked.pendingHighCount >= 1);
+
+  // Approve all pending HIGH PRs as Taweesak.kom
+  TTMK_TELEMETRY.getPrList()
+    .filter((p) => p.riskLevel === 'HIGH' && p.status !== 'APPROVED')
+    .forEach((p) => {
+      TTMK_TELEMETRY.decidePR(p.prId, 'APPROVED', 'Taweesak.kom', { commitTag: 'v2.5.0-prod' });
+    });
+
+  const gateOpen = TTMK_TELEMETRY.canDeployRelease();
+  assert.strictEqual(gateOpen.allowed, true);
+
+  const audits = TTMK_TELEMETRY.getAuditLogs();
+  assert.ok(audits.some((a) => a.prId === highPr.prId && a.action === 'APPROVED' && a.actor === 'Taweesak.kom'));
+});
+
+test('3.2 Rejected HIGH risk PR keeps release gate blocked until resolved', () => {
+  const riskyPr = TTMK_TELEMETRY.submitChangePR({
+    title: 'Public Drive Folder Override',
+    moduleName: 'Drive Storage',
+    summary: 'Attempt to set ANYONE_WITH_LINK',
+    riskLevel: 'HIGH'
+  });
+  TTMK_TELEMETRY.decidePR(riskyPr.prId, 'REJECTED', 'Taweesak.kom', { note: 'Violates PDPA policy' });
+  const gateAfterReject = TTMK_TELEMETRY.canDeployRelease();
+  assert.strictEqual(gateAfterReject.allowed, false);
+  assert.strictEqual(gateAfterReject.rejectedHighCount, 1);
+});
+
+// ---------------------------------------------------------------------------
+// SUITE 4: TELEMETRY PDPA MASKING & 90-DAY QUARTERLY AUDIT CYCLE
+// ---------------------------------------------------------------------------
+test('4.1 Error Telemetry masks Thai phone numbers, emails, and base64 images (PDPA)', () => {
+  const err = TTMK_TELEMETRY.recordError('UPLOAD_FAILURE', {
+    message: 'Failed for phone 0891234567 email test.driver@ttmk.co.th img data:image/jpeg;base64,' + 'A'.repeat(80)
+  });
+  assert.ok(!err.message.includes('0891234567'), 'Raw phone must be masked');
+  assert.ok(err.message.includes('089-XXX-4567'), 'Masked phone format expected');
+  assert.ok(!err.message.includes('test.driver@ttmk.co.th'), 'Raw email must be masked');
+  assert.ok(err.message.includes('[BASE64_MEDIA_REDACTED]'), 'Base64 payload must be stripped');
+});
+
+test('4.2 Quarterly 90-Day Audit status classifies PASS, DUE_SOON (<=15d), and OVERDUE (>90d)', () => {
+  const refNow = '2026-12-26T00:00:00Z';
+  const passEval = TTMK_AUDIT_CYCLE.evaluateAuditStatus('2026-11-26T00:00:00Z', refNow); // 30 days elapsed -> 60 left
+  assert.strictEqual(passEval.status, 'PASS');
+  assert.strictEqual(passEval.daysRemaining, 60);
+
+  const soonEval = TTMK_AUDIT_CYCLE.evaluateAuditStatus('2026-10-07T00:00:00Z', refNow); // 80 days elapsed -> 10 left
+  assert.strictEqual(soonEval.status, 'DUE_SOON');
+  assert.strictEqual(soonEval.daysRemaining, 10);
+
+  const overEval = TTMK_AUDIT_CYCLE.evaluateAuditStatus('2026-09-10T00:00:00Z', refNow); // 107 days elapsed -> -17 left
+  assert.strictEqual(overEval.status, 'OVERDUE');
+  assert.ok(overEval.daysRemaining < 0);
+});
+
+// ---------------------------------------------------------------------------
+// SUITE 5: RBAC PERMISSIONS, HMAC SIGNED SESSION TOKEN & SECURITY AUDIT
+// ---------------------------------------------------------------------------
+test('5.1 RBAC Menu & Action ACL enforces DRIVER, SUPERVISOR, and ADMIN boundaries', () => {
+  // DRIVER allowed field modules, strictly blocked from PR_Gate, Bug_Logs, System_Config, User_Permissions
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'alcohol'), true);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'tire'), true);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'quarterly'), true);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'rewards'), true);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'pr_gate'), false);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'bug_logs'), false);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'system_config'), false);
+  assert.strictEqual(TTMK_GUARD.canAccess('DRIVER', 'user_permissions'), false);
+  assert.strictEqual(TTMK_GUARD.canPerformAction('DRIVER', 'APPROVE_REWARD'), false);
+
+  // SUPERVISOR can view reports & approve rewards + LOW/MEDIUM PRs, but CANNOT edit System_Config or approve HIGH Risk PRs
+  assert.strictEqual(TTMK_GUARD.canAccess('SUPERVISOR', 'reports'), true);
+  assert.strictEqual(TTMK_GUARD.canPerformAction('SUPERVISOR', 'APPROVE_REWARD'), true);
+  assert.strictEqual(TTMK_GUARD.canPerformAction('SUPERVISOR', 'APPROVE_PR', { riskLevel: 'MEDIUM' }), true);
+  assert.strictEqual(TTMK_GUARD.canPerformAction('SUPERVISOR', 'APPROVE_PR', { riskLevel: 'HIGH' }), false);
+  assert.strictEqual(TTMK_GUARD.canAccess('SUPERVISOR', 'system_config'), false);
+  assert.strictEqual(TTMK_GUARD.canAccess('SUPERVISOR', 'user_permissions'), false);
+
+  // ADMIN has full access including HIGH Risk PR approval & RBAC management
+  assert.strictEqual(TTMK_GUARD.canAccess('ADMIN', 'system_config'), true);
+  assert.strictEqual(TTMK_GUARD.canAccess('ADMIN', 'user_permissions'), true);
+  assert.strictEqual(TTMK_GUARD.canPerformAction('ADMIN', 'APPROVE_PR', { riskLevel: 'HIGH' }), true);
+
+  // Non-ADMIN attempting to modify User_Roles must throw RBAC_FORBIDDEN
+  assert.throws(() => {
+    TTMK_GUARD.upsertUserRole({ userId: 'DRV-999', role: 'ADMIN' }, 'SUPERVISOR');
+  }, /RBAC_FORBIDDEN/);
+});
+
+test('5.2 HMAC-SHA256 Signed Session Token verifies signature, role, and TTL expiration', () => {
+  const secret = 'ttmk-test-hmac-secret-256-bit-key';
+  const adminToken = TTMK_GUARD.issueSignedTokenForNode(
+    { userId: 'ADM-001', displayName: 'Taweesak.kom', role: 'ADMIN', ttlSeconds: 3600 },
+    secret
+  );
+
+  // Valid ADMIN token passes ADMIN check
+  const okAdmin = TTMK_GUARD.verifySignedTokenForNode(adminToken, secret, ['ADMIN']);
+  assert.strictEqual(okAdmin.valid, true);
+  assert.strictEqual(okAdmin.session.role, 'ADMIN');
+
+  // Tampered payload (forging DRIVER -> ADMIN) fails signature verification
+  const driverToken = TTMK_GUARD.issueSignedTokenForNode(
+    { userId: 'DRV-001', displayName: 'วิทวัส', role: 'DRIVER', ttlSeconds: 3600 },
+    secret
+  );
+  const forgedPayload = Buffer.from(JSON.stringify({ uid: 'DRV-001', role: 'ADMIN', exp: Date.now() + 999999 })).toString('base64url');
+  const forgedToken = `${forgedPayload}.${driverToken.split('.')[1]}`;
+  const tamperedCheck = TTMK_GUARD.verifySignedTokenForNode(forgedToken, secret, ['ADMIN']);
+  assert.strictEqual(tamperedCheck.valid, false);
+  assert.strictEqual(tamperedCheck.code, 'INVALID_SIGNATURE');
+
+  // Valid DRIVER token rejected when endpoint requires ['SUPERVISOR', 'ADMIN']
+  const roleForbidden = TTMK_GUARD.verifySignedTokenForNode(driverToken, secret, ['SUPERVISOR', 'ADMIN']);
+  assert.strictEqual(roleForbidden.valid, false);
+  assert.strictEqual(roleForbidden.code, 'ROLE_FORBIDDEN');
+
+  // Expired token (-10s TTL) rejected with TOKEN_EXPIRED
+  const expiredToken = TTMK_GUARD.issueSignedTokenForNode(
+    { userId: 'ADM-001', displayName: 'Taweesak.kom', role: 'ADMIN', ttlSeconds: -10 },
+    secret
+  );
+  const expCheck = TTMK_GUARD.verifySignedTokenForNode(expiredToken, secret, ['ADMIN']);
+  assert.strictEqual(expCheck.valid, false);
+  assert.strictEqual(expCheck.code, 'TOKEN_EXPIRED');
+});
+
+console.log(`\nALL ${passed} TESTS PASSED SUCCESSFULLY!`);

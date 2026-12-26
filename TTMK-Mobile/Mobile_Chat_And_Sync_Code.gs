@@ -145,7 +145,8 @@ function saveChatPhotoToDrive(base64Str, driverId, msgId) {
     const raw = base64Str.split("base64,")[1];
     const blob = Utilities.newBlob(Utilities.base64Decode(raw), "image/jpeg", "CHAT_" + driverId + "_" + msgId + ".jpg");
     const f = folder.createFile(blob);
-    f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    // PDPA Policy: Restrict chat evidence photos to PRIVATE owner/admin access by default
+    f.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
     return f.getUrl();
   } catch (e) {
     return "";
