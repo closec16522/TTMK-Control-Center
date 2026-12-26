@@ -197,14 +197,15 @@ function getSystemConfig(key, defaultValue) {
   try {
     var cache = CacheService.getScriptCache();
     var cached = cache.get("CFG_" + key);
-    if (cached !== null) return cached;
+    if (cached !== null && cached !== "") return cached;
     
     var ss = null;
     try {
       ss = SpreadsheetApp.getActiveSpreadsheet();
     } catch (e) {}
-    if (!ss && SPREADSHEET_ID) {
-      ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    var fallbackSsId = SPREADSHEET_ID || PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID") || "";
+    if (!ss && fallbackSsId) {
+      ss = SpreadsheetApp.openById(fallbackSsId);
     }
     if (!ss) return defaultValue || "";
     var sheet = ss.getSheetByName(SHEET_CONFIG);
@@ -214,9 +215,12 @@ function getSystemConfig(key, defaultValue) {
     }
     var data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
-      if (data[i][0].toString().trim() === key) {
+      if ((data[i][0] || "").toString().trim() === key) {
+        var val = (data[i][1] !== undefined && data[i][1] !== null) ? data[i][1].toString().trim() : "";
         var cacheTtl = (key === "ADMIN_PASSCODE") ? 5 : 300;
-        cache.put("CFG_" + key, val, cacheTtl); // รหัสผ่านแคช 5 วินาทีเพื่อให้แก้ในชีตแล้วมีผลทันที คีย์อื่นแคช 5 นาที
+        if (val !== "") {
+          cache.put("CFG_" + key, val, cacheTtl); // รหัสผ่านแคช 5 วินาทีเพื่อให้แก้ในชีตแล้วมีผลทันที คีย์อื่นแคช 5 นาที
+        }
         return val || (defaultValue || "");
       }
     }
