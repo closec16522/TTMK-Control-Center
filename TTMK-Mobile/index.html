@@ -46,7 +46,7 @@
         <div style="display:flex; align-items:center; gap:0.3rem;">
           <button type="button" id="btnTopUpdateApp" class="theme-toggle-btn" onclick="AppVersionUpdater.checkAndPromptUpdate(true)" title="ตรวจสอบอัปเดตแอปเวอร์ชันล่าสุด" style="padding:0.28rem 0.5rem; font-size:0.78rem;">
             <i class="fa-solid fa-cloud-arrow-down" style="color:#16a34a;"></i>
-            <span id="btnTopUpdateLabel">v2.4.2</span>
+            <span id="btnTopUpdateLabel">v2.5.1</span>
           </button>
           <button type="button" class="theme-toggle-btn" onclick="openTroubleshootingWizard()" title="คู่มือแก้ปัญหากล้อง/สแกนหน้า" style="padding:0.28rem 0.5rem; font-size:0.78rem;">
             <i class="fa-solid fa-camera" style="color:#0284c7;"></i>
@@ -1192,9 +1192,9 @@
   <!-- Off-screen Corporate A4 PDF Render Staging -->
   <div id="pdf-render-staging" aria-hidden="true"></div>
 
-  <!-- Enterprise Telemetry, PR Gate, RBAC Guard & OTA Bundle Updater -->
-  <script src="../ttmk-telemetry-pr.js"></script>
-  <script src="../ttmk-rbac-updater.js"></script>
+  <!-- Enterprise Telemetry, PR Gate, RBAC Guard & OTA Bundle Updater (Bundled locally inside APK & WebApp + OTA Fallback for Legacy APKs) -->
+  <script src="./js/ttmk-telemetry-pr.js"></script>
+  <script src="./js/ttmk-rbac-updater.js"></script>
   <script>
     window.TTMK_VERSION_URL = './version.json';
     if (window.TTMK_GUARD) {
@@ -1208,6 +1208,21 @@
   <script src="./js/reports-chat-voip.js"></script>
   <script src="./js/driver-history-docs-ebook.js"></script>
   <script src="./js/mobile-enterprise-addons.js"></script>
+  <script>
+    // Legacy APK OTA Dynamic Script Fallback: if an older installed APK fetched index.html via OTA without bundling the new v2.5+ JS files locally, load them seamlessly from GitHub Pages!
+    (function ensureEnterpriseAddonsLoaded() {
+      var cdnBase = 'https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/js/';
+      function loadIfMissing(checkFn, file) {
+        if (checkFn()) return;
+        var s = document.createElement('script');
+        s.src = cdnBase + file + '?v=2.5.1';
+        document.head.appendChild(s);
+      }
+      loadIfMissing(function() { return Boolean(window.TTMK_POINTS_ENGINE); }, 'ttmk-telemetry-pr.js');
+      loadIfMissing(function() { return Boolean(window.TTMK_GUARD); }, 'ttmk-rbac-updater.js');
+      loadIfMissing(function() { return Boolean(window.MobileEnterpriseAddons); }, 'mobile-enterprise-addons.js');
+    })();
+  </script>
   <script src="./js/app-main.js"></script>
 </body>
 </html>

@@ -844,10 +844,12 @@ const TruckWizard = {
     document.getElementById('trkAssistantCaptureArea').classList.remove('hidden');
   },
 
-  async openDedicatedLiveSnap(targetKey, titleText, facing = 'environment') {
-    this.activeCaptureTarget = { targetKey, titleText, facing };
+  async openDedicatedLiveSnap(targetKey, titleText, facing = 'environment', onCapture = null) {
+    this.activeCaptureTarget = { targetKey, titleText, facing, onCapture };
     document.getElementById('liveSnapModalTitle').textContent = titleText;
-    document.getElementById('modal-live-snap').classList.add('active');
+    const snapModal = document.getElementById('modal-live-snap');
+    snapModal.style.zIndex = '130';
+    snapModal.classList.add('active');
     await LiveCam.start('sharedLiveSnapVideo', facing, () => LiveCam.start('sharedLiveSnapVideo', facing));
   },
 
@@ -911,6 +913,8 @@ const TruckWizard = {
       if (typeof sendChatPhotoBase64 === 'function') {
         sendChatPhotoBase64(snap.dataUrl, snap.sizeKB);
       }
+    } else if (typeof this.activeCaptureTarget.onCapture === 'function') {
+      this.activeCaptureTarget.onCapture(snap.dataUrl, snap.sizeKB);
     }
   },
 

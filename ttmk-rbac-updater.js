@@ -15,7 +15,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
   'use strict';
 
-  const CURRENT_VERSION = '2.5.0';
+  const CURRENT_VERSION = '2.5.1';
   const STORAGE_SESSION_KEY = 'TTMK_SIGNED_SESSION_V1';
   const STORAGE_ROLE_PERMS_KEY = 'TTMK_ROLE_PERMISSIONS_V1';
   const STORAGE_USER_ROLES_KEY = 'TTMK_USER_ROLES_V1';
@@ -39,7 +39,7 @@
     DRIVER: [
       'alcohol', 'checktruck', 'maintenance', 'tire', 'tire-lifecycle',
       'quarterly', 'quarterly-audit', 'my_reports', 'rewards', 'driver-rewards',
-      'driver', 'driver_docs'
+      'dispatch', 'thai-calendar', 'driver', 'driver_docs'
     ],
     SUPERVISOR: [
       'overview', 'tsm', 'alcohol', 'alcohol-logs', 'checktruck', 'truck-logs',

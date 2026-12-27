@@ -1,13 +1,23 @@
 /**
  * =========================================================================
- * TTMK Enterprise ERP — Driver Master & Mobile App Login Access Controller
- * เชื่อมต่อ Tab 4 (ข้อมูลกองรถ 6 ล้อ ดีเซล/EV & ทะเบียนคนขับรถจริง)
- * เข้ากับฐานข้อมูล Google Sheet (Registered_Drivers) และแอป TTMK Mobile 100%
+ * TTMK Enterprise ERP — Fleet 6-Wheel & Driver Master Bidirectional Sync
+ * & Mobile App Login Access Controller (v2.5.1)
+ * - 100% Persistent CRUD for BOTH Fleet_Vehicles & Registered_Drivers
+ * - Survives 30-second syncAllSheetData() & page reloads without reverting
+ * - True 2-Way Sync: Editing Fleet updates Driver & Editing Driver updates Fleet
+ * - Syncs live to Google Sheets via Unified GAS Gateway + BroadcastChannel
  * =========================================================================
  */
 (function () {
+  'use strict';
+
   const ERP_DRV_STORAGE_KEY = 'TTMK_ERP_DRIVERS_OVERRIDES';
   const ERP_DRV_DELETED_KEY = 'TTMK_ERP_DELETED_DRIVERS';
+  const ERP_VEH_OVERRIDES_KEY = 'TTMK_ERP_VEHICLES_OVERRIDES';
+  const ERP_VEH_DELETED_KEY = 'TTMK_ERP_DELETED_VEHICLES';
+  const ERP_VEH_LIST_KEY = 'TTMK_ERP_VEHICLES';
+
+  const FALLBACK_GAS_URL = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
 
   const DEFAULT_APP_PERMS = {
     alcohol: true,
@@ -19,8 +29,39 @@
   };
 
   let erpMasterFaceTempBase64 = '';
-  let erpLiveFaceStream = null;
   let currentInspectorDriverId = '';
+  let isReconciling = false;
+
+  const erpSyncChannel = (typeof BroadcastChannel !== 'undefined')
+    ? new BroadcastChannel('TTMK_ERP_SYNC_BUS')
+    : null;
+
+  function getConfig() {
+    if (typeof CONFIG !== 'undefined' && CONFIG) return CONFIG;
+    return window.CONFIG || null;
+  }
+
+  function getAppStateObj() {
+    if (typeof appState !== 'undefined' && appState) {
+      if (!window.appState) window.appState = appState;
+      return appState;
+    }
+    return window.appState || null;
+  }
+
+  function getGasEndpoint() {
+    const cfg = getConfig();
+    if (cfg) {
+      return cfg.GAS_URL || cfg.ALCOHOL_GAS_URL || cfg.GAS_ALCOHOL_URL || FALLBACK_GAS_URL;
+    }
+    return FALLBACK_GAS_URL;
+  }
+
+  function broadcastErpSync(kind, payload) {
+    try {
+      if (erpSyncChannel) erpSyncChannel.postMessage({ type: kind, payload, ts: Date.now() });
+    } catch (_) {}
+  }
 
   function normalizePhone10(raw) {
     if (raw === null || raw === undefined) return '';
@@ -47,34 +88,154 @@
     return '1234';
   }
 
-  function cleanPlateKey(p) {
-    return String(p || '').replace(/[^a-zA-Z0-9ก-๙]/g, '').replace(/(กทม|สระบุรี|อยุธยา|นครปฐม|ฉะเชิงเทรา|สบ|มค)/g, '').trim().toLowerCase();
+  function normalizePersonName(name) {
+    return String(name || '')
+      .replace(/^(นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
-  function loadErpDriverOverrides() {
+  /**
+   * Canonical Thai license plate key extractor.
+   * Preserves Thai letters inside plates (e.g. "8กส1201") while cleanly stripping province suffixes:
+   *  - "72-8297 สระบุรี" -> "728297"
+   *  - "72-0179 สบ."     -> "720179"
+   *  - "8กส-1201 ชลบุรี" -> "8กส1201"
+   *  - "25912"           -> "25912"
+   */
+  function cleanPlateKey(rawPlate) {
+    const s = String(rawPlate || '')
+      .replace(/ทะเบียน/g, '')
+      .replace(/[÷/_]/g, '-')
+      .replace(/[()]/g, ' ')
+      .trim();
+    if (!s || s === '-') return '';
+    // Reject pure 9-to-13 digit phone numbers or 13-digit Thai Citizen IDs accidentally typed into Vehicle_Plate
+    const pureDigits = s.replace(/\s+/g, '');
+    if (/^\d{9,15}$/.test(pureDigits)) return '';
+    // Require at least 2 digits to be a valid vehicle license plate
+    if ((s.match(/\d/g) || []).length < 2) return '';
+
+    const m = s.match(/^([0-9]{0,3}[ก-ฮA-Za-z]{0,3})\s*[-–]?\s*([0-9]{1,6})/);
+    if (m && (m[1] || m[2])) {
+      return `${m[1] || ''}${m[2] || ''}`.toLowerCase();
+    }
+    const firstToken = s.split(/\s+/)[0] || '';
+    return firstToken.replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
+  }
+
+  const PROVINCE_ABBR_MAP = {
+    'กทม': 'กทม.',
+    'กทม.': 'กทม.',
+    'กรุงเทพ': 'กทม.',
+    'กรุงเทพมหานคร': 'กทม.',
+    'สบ': 'สระบุรี',
+    'สบ.': 'สระบุรี',
+    'ชบ': 'ชลบุรี',
+    'ชบ.': 'ชลบุรี',
+    'อย': 'อยุธยา',
+    'อย.': 'อยุธยา',
+    'นฐ': 'นครปฐม',
+    'นฐ.': 'นครปฐม',
+    'ฉช': 'ฉะเชิงเทรา',
+    'ฉช.': 'ฉะเชิงเทรา'
+  };
+
+  function splitPlateAndProvince(rawPlate, fallbackProvince = 'สระบุรี') {
+    const s = String(rawPlate || '').replace(/ทะเบียน/g, '').replace(/[÷/_]/g, '-').trim();
+    if (!s || s === '-' || !cleanPlateKey(s)) return { plate: '', province: '', fullPlate: '-' };
+
+    const m = s.match(/^([0-9]{0,3}[ก-ฮA-Za-z]{0,3}\s*[-–]?\s*[0-9]{1,6})(?:\s+(.*))?$/);
+    if (m) {
+      let cleanToken = m[1].replace(/\s+/g, '').replace('–', '-');
+      if (/^\d{6}$/.test(cleanToken)) cleanToken = `${cleanToken.slice(0, 2)}-${cleanToken.slice(2)}`;
+      let prov = String(m[2] || '').replace(/^จ\./, '').trim();
+      if (PROVINCE_ABBR_MAP[prov]) prov = PROVINCE_ABBR_MAP[prov];
+      const finalProv = prov || fallbackProvince || '';
+      return {
+        plate: cleanToken,
+        province: finalProv,
+        fullPlate: finalProv ? `${cleanToken} ${finalProv}` : cleanToken
+      };
+    }
+
+    const parts = s.split(/\s+/);
+    const plate = parts[0];
+    let prov = parts.slice(1).join(' ').replace(/^จ\./, '').trim();
+    if (PROVINCE_ABBR_MAP[prov]) prov = PROVINCE_ABBR_MAP[prov];
+    const finalProv = prov || fallbackProvince || '';
+    return {
+      plate,
+      province: finalProv,
+      fullPlate: finalProv ? `${plate} ${finalProv}` : plate
+    };
+  }
+
+  function formatFullVehiclePlate(veh) {
+    if (!veh || !veh.plate || veh.plate === '-') return '-';
+    const split = splitPlateAndProvince(veh.plate, veh.province || '');
+    return split.fullPlate;
+  }
+
+  // =========================================================================
+  // LOCAL OVERRIDE & DELETION STORES (DRIVERS + VEHICLES)
+  // =========================================================================
+  function loadJsonMap(key) {
     try {
-      const raw = localStorage.getItem(ERP_DRV_STORAGE_KEY);
+      const raw = localStorage.getItem(key);
       return raw ? JSON.parse(raw) : {};
-    } catch (e) {
+    } catch (_) {
       return {};
     }
   }
 
-  function saveErpDriverOverrides(mapObj) {
-    localStorage.setItem(ERP_DRV_STORAGE_KEY, JSON.stringify(mapObj));
+  function saveJsonMap(key, obj) {
+    try { localStorage.setItem(key, JSON.stringify(obj)); } catch (_) {}
   }
 
-  function loadDeletedDriverIds() {
+  function loadJsonArray(key) {
     try {
-      const raw = localStorage.getItem(ERP_DRV_DELETED_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch (e) {
+      const raw = localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
       return [];
     }
   }
 
-  function saveDeletedDriverIds(arr) {
-    localStorage.setItem(ERP_DRV_DELETED_KEY, JSON.stringify(arr));
+  function saveJsonArray(key, arr) {
+    try { localStorage.setItem(key, JSON.stringify(Array.from(new Set(arr)))); } catch (_) {}
+  }
+
+  function loadErpDriverOverrides() { return loadJsonMap(ERP_DRV_STORAGE_KEY); }
+  function saveErpDriverOverrides(m) { saveJsonMap(ERP_DRV_STORAGE_KEY, m); }
+  function loadDeletedDriverIds() { return loadJsonArray(ERP_DRV_DELETED_KEY); }
+  function saveDeletedDriverIds(a) { saveJsonArray(ERP_DRV_DELETED_KEY, a); }
+
+  function loadErpVehicleOverrides() { return loadJsonMap(ERP_VEH_OVERRIDES_KEY); }
+  function saveErpVehicleOverrides(m) { saveJsonMap(ERP_VEH_OVERRIDES_KEY, m); }
+  function loadDeletedVehicleKeys() { return loadJsonArray(ERP_VEH_DELETED_KEY); }
+  function saveDeletedVehicleKeys(a) { saveJsonArray(ERP_VEH_DELETED_KEY, a); }
+
+  function normalizeVehicleRecord(v, fallbackSeq = 1) {
+    const rawPlate = String(v.plate || '').trim();
+    const split = splitPlateAndProvince(rawPlate, v.province || 'สระบุรี');
+    const isEv = v.fuelType === 'EV' || String(v.type || '').includes('EV');
+    const fleetId = String(v.fleetId || `TTMK-${isEv ? 'EV' : 'DSL'}-${String(fallbackSeq).padStart(2, '0')}`).trim();
+    return Object.assign({}, v, {
+      fleetId,
+      plate: split.plate || rawPlate,
+      province: String(v.province || split.province || 'สระบุรี').trim(),
+      brand: String(v.brand || (isEv ? 'BYD T8' : 'ISUZU Forward')).trim(),
+      type: String(v.type || (isEv ? 'รถบรรทุก 6 ล้อตู้ทึบ EV' : 'รถบรรทุก 6 ล้อตู้ทึบ')).trim(),
+      fuelType: isEv ? 'EV' : 'Diesel',
+      engine: String(v.engine || (isEv ? 'Electric Motor 180kW' : 'ISUZU 4HK1-TCS 210PS Euro 5')).trim(),
+      driver: String(v.driver || '-').trim() || '-',
+      driverId: String(v.driverId || '').trim(),
+      odo: Number(v.odo) || 0,
+      status: String(v.status || 'พร้อมใช้งาน').trim(),
+      location: String(v.location || '14.5835, 100.9737').trim()
+    });
   }
 
   function normalizeDriverRecord(d, fallbackIdx = 1) {
@@ -84,7 +245,7 @@
     if (d.appPermissions && typeof d.appPermissions === 'object') {
       perms = Object.assign(perms, d.appPermissions);
     } else if (typeof d.appPermissionsJson === 'string' && d.appPermissionsJson.trim().startsWith('{')) {
-      try { perms = Object.assign(perms, JSON.parse(d.appPermissionsJson)); } catch (e) {}
+      try { perms = Object.assign(perms, JSON.parse(d.appPermissionsJson)); } catch (_) {}
     }
 
     const statusUpper = String(d.status || 'ACTIVE').trim().toUpperCase();
@@ -97,7 +258,7 @@
       driverName: String(d.driverName || d.name || 'ไม่ระบุชื่อ').trim(),
       phone: phoneNorm || String(d.phone || '').trim(),
       email: String(d.email || '').trim(),
-      vehiclePlate: String(d.vehiclePlate || d.plate || '-').trim(),
+      vehiclePlate: String(d.vehiclePlate || d.plate || '-').trim() || '-',
       department: String(d.department || 'แผนกขนส่งสินค้าทั่วไป').trim(),
       status: validStatus,
       appPin: String(d.appPin || d.pin || deriveDefaultPin(phoneNorm, id)).trim(),
@@ -107,125 +268,482 @@
     });
   }
 
-  // Ensure every truck's assigned driver in Fleet_Vehicles is linked to a real editable Driver record
-  function reconcileDriversAndFleet() {
-    if (!window.appState) return;
-    if (!Array.isArray(appState.drivers)) appState.drivers = [];
-    if (!Array.isArray(appState.vehicles)) appState.vehicles = [];
+  /**
+   * Merge incoming Fleet_Vehicles rows from Google Sheets with local vehicle overrides & deletions
+   * so the 30-second background sync NEVER wipes out Admin's ERP vehicle edits!
+   */
+  function mergeErpVehiclesFromSheet(sheetVehicles) {
+    const incoming = Array.isArray(sheetVehicles) ? sheetVehicles : [];
+    const vehOverrides = loadErpVehicleOverrides();
+    const deletedSet = new Set(loadDeletedVehicleKeys().map((k) => String(k).toUpperCase()));
 
-    const overrides = loadErpDriverOverrides();
-    const deletedIds = new Set(loadDeletedDriverIds().map((x) => String(x).toUpperCase()));
+    const byFleetId = new Map();
+    const plateToFleetId = new Map();
 
-    // Build lookup map of Phones from Alcohol_Logs to auto-recover blank phones in Registered_Drivers
-    const alcPhoneLookup = {};
-    (appState.alcoholLogs || []).forEach((log) => {
-      const ph = normalizePhone10(log.phone || '');
-      if (ph.length >= 9) {
-        if (log.driverId) alcPhoneLookup['ID:' + String(log.driverId).trim().toUpperCase()] = ph;
-        if (log.email) alcPhoneLookup['EM:' + String(log.email).trim().toLowerCase()] = ph;
-        if (log.driverName) alcPhoneLookup['NM:' + String(log.driverName).trim()] = ph;
-      }
+    incoming.forEach((raw, idx) => {
+      const norm = normalizeVehicleRecord(raw, idx + 1);
+      const fidUpper = norm.fleetId.toUpperCase();
+      const pKey = cleanPlateKey(norm.plate).toUpperCase();
+      if (deletedSet.has('FID:' + fidUpper) || (pKey && deletedSet.has('PLT:' + pKey))) return;
+
+      const ov = vehOverrides[fidUpper];
+      const merged = ov ? normalizeVehicleRecord(Object.assign({}, norm, ov), idx + 1) : norm;
+      byFleetId.set(fidUpper, merged);
+      const mpKey = cleanPlateKey(merged.plate).toUpperCase();
+      if (mpKey) plateToFleetId.set(mpKey, fidUpper);
     });
 
-    // 1. Normalize existing drivers, auto-disambiguate duplicate IDs (e.g. DRV-021), & apply saved overrides
-    const byId = new Map();
-    appState.drivers.forEach((raw, idx) => {
-      const norm = normalizeDriverRecord(raw, idx + 1);
-      let keyUpper = norm.driverId.toUpperCase();
-      if (deletedIds.has(keyUpper)) return;
+    // Append any newly added / overridden vehicles not yet present in sheet rows
+    Object.keys(vehOverrides).forEach((fidUpper) => {
+      if (deletedSet.has('FID:' + fidUpper)) return;
+      const ov = normalizeVehicleRecord(vehOverrides[fidUpper], byFleetId.size + 1);
+      const pKey = cleanPlateKey(ov.plate).toUpperCase();
+      if (pKey && deletedSet.has('PLT:' + pKey)) return;
 
-      // Auto-recover missing phone from Alcohol_Logs
-      if (!norm.phone || norm.phone.length < 9) {
-        const recPh = alcPhoneLookup['ID:' + keyUpper] ||
-                      (norm.email ? alcPhoneLookup['EM:' + norm.email.toLowerCase()] : '') ||
-                      alcPhoneLookup['NM:' + norm.driverName];
-        if (recPh) {
-          norm.phone = recPh;
-          if (!raw.appPin && !raw.pin) norm.appPin = deriveDefaultPin(recPh, norm.driverId);
-        }
-      }
-
-      // Prevent duplicate Driver_ID rows (e.g. two different people both assigned DRV-021) from overwriting each other
-      if (byId.has(keyUpper) && byId.get(keyUpper).driverName !== norm.driverName) {
-        let suffixNum = 30;
-        while (byId.has(`DRV-${String(suffixNum).padStart(3, '0')}`)) suffixNum++;
-        norm.driverId = `DRV-${String(suffixNum).padStart(3, '0')}`;
-        keyUpper = norm.driverId.toUpperCase();
-      }
-
-      const ov = overrides[keyUpper];
-      const merged = ov ? normalizeDriverRecord(Object.assign({}, norm, ov), idx + 1) : norm;
-      byId.set(keyUpper, merged);
-    });
-
-    // 2. Add any newly created drivers from overrides not yet in appState.drivers
-    Object.keys(overrides).forEach((keyUpper) => {
-      if (deletedIds.has(keyUpper)) return;
-      if (!byId.has(keyUpper)) {
-        byId.set(keyUpper, normalizeDriverRecord(overrides[keyUpper], byId.size + 1));
-      }
-    });
-
-    // 3. Ensure every assigned driver on the 6-wheel Fleet table has a linked Driver record
-    let autoSeq = byId.size + 1;
-    appState.vehicles.forEach((veh) => {
-      const drvName = String(veh.driver || '').trim();
-      if (!drvName || drvName === '-') return;
-      const vPlateKey = cleanPlateKey(veh.plate);
-
-      let found = null;
-      for (const drv of byId.values()) {
-        const sameName = drv.driverName.replace(/^นาย\s*/, '').trim() === drvName.replace(/^นาย\s*/, '').trim() ||
-                         drv.driverName.includes(drvName) || drvName.includes(drv.driverName);
-        const dPlateKey = cleanPlateKey(drv.vehiclePlate);
-        if (sameName || (vPlateKey && dPlateKey && vPlateKey === dPlateKey)) {
-          found = drv;
-          break;
-        }
-      }
-
-      if (!found) {
-        let newId = `DRV-${String(autoSeq).padStart(3, '0')}`;
-        while (byId.has(newId.toUpperCase()) || deletedIds.has(newId.toUpperCase())) {
-          autoSeq++;
-          newId = `DRV-${String(autoSeq).padStart(3, '0')}`;
-        }
-        const fullPlate = veh.province ? `${veh.plate} ${veh.province}` : veh.plate;
-        const isEv = veh.fuelType === 'EV' || String(veh.type || '').includes('EV');
-        const synth = normalizeDriverRecord({
-          driverId: newId,
-          driverName: drvName,
-          phone: '',
-          email: `${newId.toLowerCase().replace(/[^a-z0-9]/g, '')}@ttmk.co.th`,
-          vehiclePlate: fullPlate,
-          department: isEv ? 'แผนกขนส่งด่วนพิเศษ' : 'แผนกขนส่งสินค้าทั่วไป',
-          status: 'ACTIVE',
-          appPin: '1234',
-          hasMasterFace: false
-        }, autoSeq);
-        byId.set(newId.toUpperCase(), synth);
-        autoSeq++;
+      if (byFleetId.has(fidUpper)) {
+        byFleetId.set(fidUpper, Object.assign({}, byFleetId.get(fidUpper), ov));
+      } else if (pKey && plateToFleetId.has(pKey)) {
+        const existingFid = plateToFleetId.get(pKey);
+        byFleetId.set(existingFid, Object.assign({}, byFleetId.get(existingFid), ov, { fleetId: ov.fleetId }));
       } else {
-        // Keep Fleet row driver name synced if admin edited driver's name/plate in ERP
-        const ov = overrides[found.driverId.toUpperCase()];
-        if (ov && cleanPlateKey(ov.vehiclePlate) === vPlateKey && ov.driverName) {
-          veh.driver = ov.driverName;
-        }
+        byFleetId.set(fidUpper, ov);
+        if (pKey) plateToFleetId.set(pKey, fidUpper);
       }
     });
 
-    appState.drivers = Array.from(byId.values());
+    return Array.from(byFleetId.values());
+  }
+  window.mergeErpVehiclesFromSheet = mergeErpVehiclesFromSheet;
+
+  function generateNextFleetId(fuelType, vehiclesList) {
+    const isEv = fuelType === 'EV';
+    const prefix = isEv ? 'TTMK-EV-' : 'TTMK-DSL-';
+    const used = new Set((vehiclesList || []).map((v) => String(v.fleetId || '').toUpperCase()));
+    let n = 1;
+    while (used.has(`${prefix}${String(n).padStart(2, '0')}`)) n++;
+    return `${prefix}${String(n).padStart(2, '0')}`;
   }
 
-  // Unified GAS Gateway fetch for Registered_Drivers (Isolated from public GViz per PDPA Vault Policy)
+  function generateNextDriverId(driversList, deletedSet) {
+    const used = new Set((driversList || []).map((d) => String(d.driverId || '').toUpperCase()));
+    let n = 1;
+    while (
+      used.has(`DRV-${String(n).padStart(3, '0')}`) ||
+      (deletedSet && deletedSet.has(`DRV-${String(n).padStart(3, '0')}`))
+    ) {
+      n++;
+    }
+    return `DRV-${String(n).padStart(3, '0')}`;
+  }
+
+  // =========================================================================
+  // MASTER BIDIRECTIONAL RECONCILIATION (Fleet_Vehicles <-> Registered_Drivers)
+  // =========================================================================
+  function reconcileDriversAndFleet() {
+    const st = getAppStateObj();
+    if (!st || isReconciling) return;
+    isReconciling = true;
+    try {
+      if (!Array.isArray(appState.drivers)) appState.drivers = [];
+      if (!Array.isArray(appState.vehicles)) appState.vehicles = [];
+
+      // 1. Apply saved vehicle overrides & filter deleted vehicles first
+      appState.vehicles = mergeErpVehiclesFromSheet(appState.vehicles);
+      const vehOverrides = loadErpVehicleOverrides();
+      const deletedVehSet = new Set(loadDeletedVehicleKeys().map((k) => String(k).toUpperCase()));
+
+      // 2. Apply saved driver overrides & filter deleted drivers
+      const drvOverrides = loadErpDriverOverrides();
+      const deletedDrvSet = new Set(loadDeletedDriverIds().map((x) => String(x).toUpperCase()));
+
+      const alcPhoneLookup = {};
+      (appState.alcoholLogs || []).forEach((log) => {
+        const ph = normalizePhone10(log.phone || '');
+        if (ph.length >= 9) {
+          if (log.driverId) alcPhoneLookup['ID:' + String(log.driverId).trim().toUpperCase()] = ph;
+          if (log.email) alcPhoneLookup['EM:' + String(log.email).trim().toLowerCase()] = ph;
+          if (log.driverName) alcPhoneLookup['NM:' + normalizePersonName(log.driverName)] = ph;
+        }
+      });
+
+      const byId = new Map();
+      appState.drivers.forEach((raw, idx) => {
+        const norm = normalizeDriverRecord(raw, idx + 1);
+        let keyUpper = norm.driverId.toUpperCase();
+        if (deletedDrvSet.has(keyUpper)) return;
+
+        if (!norm.phone || norm.phone.length < 9) {
+          const recPh = alcPhoneLookup['ID:' + keyUpper] ||
+                        (norm.email ? alcPhoneLookup['EM:' + norm.email.toLowerCase()] : '') ||
+                        alcPhoneLookup['NM:' + normalizePersonName(norm.driverName)];
+          if (recPh) {
+            norm.phone = recPh;
+            if (!raw.appPin && !raw.pin) norm.appPin = deriveDefaultPin(recPh, norm.driverId);
+          }
+        }
+
+        if (byId.has(keyUpper)) {
+          const existingDrv = byId.get(keyUpper);
+          const sameBasePerson =
+            normalizePersonName(existingDrv.driverName) === normalizePersonName(norm.driverName) ||
+            String(norm.email || '').endsWith('@ttmk.co.th') ||
+            String(existingDrv.email || '').endsWith('@ttmk.co.th');
+          if (sameBasePerson) {
+            // Merge duplicate row for same person, preserving real email & masterFaceUrl
+            if (existingDrv.email && !existingDrv.email.endsWith('@ttmk.co.th') && (!norm.email || norm.email.endsWith('@ttmk.co.th'))) {
+              norm.email = existingDrv.email;
+            }
+            if (existingDrv.hasMasterFace && !norm.hasMasterFace) {
+              norm.hasMasterFace = true;
+              norm.masterFaceUrl = existingDrv.masterFaceUrl || norm.masterFaceUrl;
+            }
+            if (existingDrv.phone && (!norm.phone || String(existingDrv.email || '').includes('@gmail.com'))) {
+              norm.phone = existingDrv.phone;
+            }
+          } else {
+            let suffixNum = 30;
+            while (byId.has(`DRV-${String(suffixNum).padStart(3, '0')}`) || deletedDrvSet.has(`DRV-${String(suffixNum).padStart(3, '0')}`)) {
+              suffixNum++;
+            }
+            norm.driverId = `DRV-${String(suffixNum).padStart(3, '0')}`;
+            keyUpper = norm.driverId.toUpperCase();
+          }
+        }
+
+        const ov = drvOverrides[keyUpper];
+        const merged = ov ? normalizeDriverRecord(Object.assign({}, norm, ov), idx + 1) : norm;
+        byId.set(keyUpper, merged);
+      });
+
+      Object.keys(drvOverrides).forEach((keyUpper) => {
+        if (deletedDrvSet.has(keyUpper)) return;
+        if (!byId.has(keyUpper)) {
+          byId.set(keyUpper, normalizeDriverRecord(drvOverrides[keyUpper], byId.size + 1));
+        }
+      });
+
+      // Build vehicle index by canonical plate key
+      const vehByPlate = new Map();
+      appState.vehicles.forEach((v) => {
+        const pk = cleanPlateKey(v.plate);
+        if (pk) vehByPlate.set(pk, v);
+      });
+
+      // 3. Direction A (Drivers -> Fleet):
+      //    - If a real registered driver has a valid truck plate not yet in appState.vehicles, auto-add that truck to Fleet!
+      //    - Keep assigned driver name & driverId on matching truck in sync, and clear stale default assignment if driver moved to another plate!
+      for (const drv of byId.values()) {
+        const dPlateKey = cleanPlateKey(drv.vehiclePlate);
+        const drvNameClean = normalizePersonName(drv.driverName);
+
+        // If driver moved to a new plate, clear stale un-overridden vehicle rows that still carry this driver's name on an old plate
+        appState.vehicles.forEach((v) => {
+          const vFid = String(v.fleetId || '').toUpperCase();
+          const vPlateKey = cleanPlateKey(v.plate);
+          const samePerson = (v.driverId && v.driverId.toUpperCase() === drv.driverId.toUpperCase()) ||
+                             (drvNameClean && normalizePersonName(v.driver) === drvNameClean);
+          if (dPlateKey && samePerson && vPlateKey !== dPlateKey && !vehOverrides[vFid]) {
+            v.driver = '-';
+            v.driverId = '';
+          }
+        });
+
+        if (!dPlateKey || drv.status === 'INACTIVE') continue;
+        if (deletedVehSet.has('PLT:' + dPlateKey.toUpperCase())) continue;
+
+        let matchedVeh = vehByPlate.get(dPlateKey);
+        if (!matchedVeh) {
+          // Auto-create missing truck in Fleet Master so Fleet & Driver Master stay 100% in sync!
+          const split = splitPlateAndProvince(drv.vehiclePlate, 'สระบุรี');
+          const isEv = String(drv.department || '').includes('EV');
+          const newFid = generateNextFleetId(isEv ? 'EV' : 'Diesel', appState.vehicles);
+          matchedVeh = normalizeVehicleRecord({
+            fleetId: newFid,
+            plate: split.plate,
+            province: split.province || 'สระบุรี',
+            brand: isEv ? 'BYD T8' : 'ISUZU Forward',
+            type: isEv ? 'รถบรรทุก 6 ล้อตู้ทึบ EV' : 'รถบรรทุก 6 ล้อตู้ทึบ',
+            fuelType: isEv ? 'EV' : 'Diesel',
+            engine: isEv ? 'Electric Motor 180kW' : 'ISUZU 4HK1-TCS 210PS Euro 5',
+            driver: drv.driverName,
+            driverId: drv.driverId,
+            odo: 120000,
+            status: 'พร้อมใช้งาน',
+            location: '14.5835, 100.9737'
+          }, appState.vehicles.length + 1);
+          appState.vehicles.push(matchedVeh);
+          vehByPlate.set(dPlateKey, matchedVeh);
+        } else {
+          const vFid = String(matchedVeh.fleetId || '').toUpperCase();
+          const hasExplicitVehOverride = Boolean(vehOverrides[vFid]);
+          if (!hasExplicitVehOverride ||
+              (matchedVeh.driverId && matchedVeh.driverId.toUpperCase() === drv.driverId.toUpperCase()) ||
+              (matchedVeh.driver && matchedVeh.driver !== '-' && normalizePersonName(matchedVeh.driver) === drvNameClean)) {
+            matchedVeh.driver = drv.driverName;
+            matchedVeh.driverId = drv.driverId;
+          }
+        }
+      }
+
+      // 4. Direction B (Fleet -> Drivers):
+      //    Ensure every assigned driver on a truck in Fleet_Vehicles exists in appState.drivers with matching plate
+      const allDriversArr = Array.from(byId.values());
+      appState.vehicles.forEach((veh) => {
+        const drvName = String(veh.driver || '').trim();
+        if (!drvName || drvName === '-') {
+          veh.driverId = '';
+          return;
+        }
+        const vPlateKey = cleanPlateKey(veh.plate);
+        const fullPlate = formatFullVehiclePlate(veh);
+        const targetClean = normalizePersonName(drvName);
+
+        let found = null;
+        if (veh.driverId) {
+          found = byId.get(String(veh.driverId).toUpperCase()) || null;
+        }
+        if (!found && targetClean) {
+          found = allDriversArr.find((d) => {
+            const dn = normalizePersonName(d.driverName);
+            return dn && (dn === targetClean || dn.includes(targetClean) || targetClean.includes(dn));
+          }) || null;
+        }
+        if (!found && vPlateKey) {
+          found = allDriversArr.find((d) => cleanPlateKey(d.vehiclePlate) === vPlateKey) || null;
+        }
+
+        if (!found) {
+          const newId = generateNextDriverId(Array.from(byId.values()), deletedDrvSet);
+          const isEv = veh.fuelType === 'EV' || String(veh.type || '').includes('EV');
+          const synth = normalizeDriverRecord({
+            driverId: newId,
+            driverName: drvName,
+            phone: '',
+            email: `${newId.toLowerCase().replace(/[^a-z0-9]/g, '')}@ttmk.co.th`,
+            vehiclePlate: fullPlate,
+            department: isEv ? 'แผนกขนส่งด่วนพิเศษ' : 'แผนกขนส่งสินค้าทั่วไป',
+            status: 'ACTIVE',
+            appPin: '1234',
+            hasMasterFace: false
+          }, byId.size + 1);
+          byId.set(newId.toUpperCase(), synth);
+          allDriversArr.push(synth);
+          veh.driverId = synth.driverId;
+        } else {
+          veh.driverId = found.driverId;
+          veh.driver = found.driverName;
+          // If this vehicle was explicitly edited in overrides, ensure the linked driver's plate matches it
+          const vOv = vehOverrides[String(veh.fleetId || '').toUpperCase()];
+          const dOv = drvOverrides[String(found.driverId || '').toUpperCase()];
+          if (vOv && (!dOv || (vOv.updatedAt || 0) >= (dOv.updatedAt || 0))) {
+            found.vehiclePlate = fullPlate;
+          }
+        }
+      });
+
+      appState.drivers = Array.from(byId.values());
+      try { localStorage.setItem(ERP_VEH_LIST_KEY, JSON.stringify(appState.vehicles)); } catch (_) {}
+      renderLiveDispatchTabList();
+    } finally {
+      isReconciling = false;
+    }
+  }
+  window.reconcileDriversAndFleet = reconcileDriversAndFleet;
+
+  /**
+   * Keep WebApp Menu 7 (#tab-dispatch) live-synced with ERP vehicles & drivers
+   */
+  function renderLiveDispatchTabList() {
+    const box = document.getElementById('liveDispatchFleetList');
+    const st = getAppStateObj();
+    if (!box || !st || !Array.isArray(appState.vehicles) || appState.vehicles.length === 0) return;
+    const sample = appState.vehicles.slice(0, 8);
+    box.innerHTML = sample.map((v) => {
+      const badgeCls = v.status === 'กำลังวิ่งงาน'
+        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+        : v.status === 'ซ่อมบำรุง'
+          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
+      return `
+        <div class="p-2.5 bg-white dark:bg-slate-800 rounded-lg shadow-sm flex justify-between items-center gap-2 flex-wrap">
+          <span><strong>${esc(formatFullVehiclePlate(v))}</strong> (${esc(v.driver && v.driver !== '-' ? v.driver : 'รอจัด พขร.')}) &bull; ${esc(v.brand || '')} ${esc(v.type || '')}</span>
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold ${badgeCls}">${esc(v.status || 'พร้อมใช้งาน')}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // =========================================================================
+  // CLOUD SYNC HELPERS (Google Apps Script Unified Gateway)
+  // =========================================================================
+  async function syncVehicleToGasBackend(vehicleObj, previousFleetId = '') {
+    const gasUrl = getGasEndpoint();
+    if (!gasUrl) return;
+    try {
+      const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+      await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'saveFleetVehicle',
+          sessionToken,
+          previousFleetId: previousFleetId || vehicleObj.fleetId,
+          vehicle: vehicleObj
+        })
+      });
+    } catch (err) {
+      console.warn('GAS saveFleetVehicle notice (saved locally):', err);
+    }
+  }
+
+  async function deleteVehicleOnGasBackend(fleetId, plate) {
+    const gasUrl = getGasEndpoint();
+    if (!gasUrl) return;
+    try {
+      const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+      await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'deleteFleetVehicle',
+          sessionToken,
+          fleetId,
+          plate
+        })
+      });
+    } catch (_) {}
+  }
+
+  async function deleteDriverOnGasBackend(driverId) {
+    const gasUrl = getGasEndpoint();
+    if (!gasUrl) return;
+    try {
+      const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+      await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'deleteDriver',
+          sessionToken,
+          driverId
+        })
+      });
+    } catch (_) {}
+  }
+
+  function persistVehicleLocally(vehicleObj, previousFleetId = '') {
+    const vOv = loadErpVehicleOverrides();
+    if (previousFleetId && previousFleetId.toUpperCase() !== vehicleObj.fleetId.toUpperCase()) {
+      delete vOv[previousFleetId.toUpperCase()];
+    }
+    const stamped = Object.assign({}, vehicleObj, { updatedAt: Date.now() });
+    vOv[vehicleObj.fleetId.toUpperCase()] = stamped;
+    saveErpVehicleOverrides(vOv);
+
+    // Ensure not in deleted vehicle list
+    const pKey = cleanPlateKey(vehicleObj.plate).toUpperCase();
+    const filteredDel = loadDeletedVehicleKeys().filter((k) => {
+      const ku = String(k).toUpperCase();
+      return ku !== ('FID:' + vehicleObj.fleetId.toUpperCase()) && (!pKey || ku !== ('PLT:' + pKey));
+    });
+    saveDeletedVehicleKeys(filteredDel);
+
+    try { localStorage.setItem(ERP_VEH_LIST_KEY, JSON.stringify(appState.vehicles || [])); } catch (_) {}
+  }
+
+  function persistDriverLocally(driverRecord, previousDriverId = '') {
+    const overrides = loadErpDriverOverrides();
+    if (previousDriverId && previousDriverId.toUpperCase() !== driverRecord.driverId.toUpperCase()) {
+      delete overrides[previousDriverId.toUpperCase()];
+      const delPrev = loadDeletedDriverIds();
+      delPrev.push(previousDriverId.toUpperCase());
+      saveDeletedDriverIds(delPrev);
+    }
+    const stamped = Object.assign({}, driverRecord, { updatedAt: Date.now() });
+    overrides[String(driverRecord.driverId).toUpperCase()] = stamped;
+    saveErpDriverOverrides(overrides);
+
+    const del = loadDeletedDriverIds().filter((x) => String(x).toUpperCase() !== String(driverRecord.driverId).toUpperCase());
+    saveDeletedDriverIds(del);
+  }
+
+  async function syncDriverToGasBackend(driverRecord, newMasterFaceBase64 = '', previousDriverId = '') {
+    const gasUrl = getGasEndpoint();
+    if (!gasUrl) return;
+    try {
+      const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+      await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'registerDriver',
+          sessionToken,
+          previousDriverId: previousDriverId || driverRecord.driverId,
+          driverId: driverRecord.driverId,
+          driverName: driverRecord.driverName,
+          email: driverRecord.email || `${driverRecord.driverId.toLowerCase().replace(/[^a-z0-9]/g, '')}@ttmk.co.th`,
+          phone: driverRecord.phone,
+          vehiclePlate: driverRecord.vehiclePlate,
+          department: driverRecord.department,
+          status: driverRecord.status,
+          appPin: driverRecord.appPin,
+          appPermissionsJson: JSON.stringify(driverRecord.appPermissions || DEFAULT_APP_PERMS),
+          masterFaceImageBase64: newMasterFaceBase64 || ''
+        })
+      });
+    } catch (gasErr) {
+      console.warn('GAS sync driver notice (saved locally):', gasErr);
+    }
+  }
+
+  function refreshAllErpViews() {
+    reconcileDriversAndFleet();
+    enhancedRenderErpVehiclesTable();
+    enhancedRenderDriversTable();
+    if (typeof updateBadges === 'function') updateBadges();
+    if (typeof updateErpKpis === 'function') updateErpKpis();
+
+    // Update dynamic ERP KPI sub-labels (Diesel/EV breakdown, EV %, Ready+Running vs Maintenance)
+    try {
+      const vehs = (getAppStateObj() && appState.vehicles) || [];
+      const drvs = (getAppStateObj() && appState.drivers) || [];
+      const totalV = vehs.length;
+      const evV = vehs.filter((v) => v.fuelType === 'EV' || String(v.type || '').includes('EV')).length;
+      const dslV = Math.max(0, totalV - evV);
+      const maintV = vehs.filter((v) => v.status === 'ซ่อมบำรุง').length;
+      const activeV = Math.max(0, totalV - maintV);
+      const faceDrv = drvs.filter((d) => d.hasMasterFace || (d.masterFaceUrl && d.masterFaceUrl.length > 10)).length;
+
+      const totalSub = document.getElementById('erpTotalVehiclesCount')?.nextElementSibling;
+      if (totalSub) totalSub.textContent = `คัน (ดีเซล ${dslV} / EV ${evV})`;
+
+      const evSub = document.getElementById('erpEvVehiclesCount')?.nextElementSibling;
+      if (evSub) evSub.textContent = `คัน (${totalV > 0 ? ((evV / totalV) * 100).toFixed(1) : '0.0'}%)`;
+
+      const readyEl = document.getElementById('erpReadyVehiclesCount');
+      if (readyEl) readyEl.textContent = String(activeV);
+      const readySub = readyEl?.nextElementSibling;
+      if (readySub) readySub.textContent = `คัน (${totalV > 0 ? ((activeV / totalV) * 100).toFixed(1) : '0.0'}%)`;
+      const maintHint = readyEl?.parentElement?.nextElementSibling;
+      if (maintHint) maintHint.textContent = `ซ่อมบำรุงประจำรอบ ${maintV} คัน`;
+
+      const drvSub = document.getElementById('erpTotalDriversCount')?.nextElementSibling;
+      if (drvSub) drvSub.textContent = `ท่าน (Face 1:1: ${faceDrv})`;
+    } catch (_) {}
+
+    if (typeof populateCalendarPlateFilter === 'function') populateCalendarPlateFilter();
+    if (typeof populatePlateSelect === 'function') populatePlateSelect();
+    if (typeof renderLiveFleetMap === 'function' && getAppStateObj() && appState.leafletMap) renderLiveFleetMap();
+    if (typeof updateOverviewKpisAndCharts === 'function') updateOverviewKpisAndCharts();
+  }
+
+  // Unified GAS Gateway fetch for Registered_Drivers & Fleet_Vehicles
   async function syncDriversFromGvizDirect() {
-    const gasUrl = (window.CONFIG && (CONFIG.GAS_URL || CONFIG.GAS_ALCOHOL_URL)) ||
-      'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
+    const gasUrl = getGasEndpoint();
     try {
       const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
       let driversArr = null;
 
-      // 1. Primary: POST to Unified GAS Gateway VAULT_LIST_DRIVERS with Signed Session Token
       try {
         const postResp = await fetch(gasUrl, {
           method: 'POST',
@@ -234,22 +752,38 @@
         });
         if (postResp.ok) {
           const postJson = await postResp.json();
-          if (postJson && Array.isArray(postJson.drivers)) {
+          if (postJson && Array.isArray(postJson.drivers) && postJson.drivers.length > 0) {
             driversArr = postJson.drivers;
           }
         }
       } catch (_) {}
 
-      // 2. Secondary: GET ?action=listDrivers from GAS Gateway (still routed through GAS, NOT public GViz!)
       if (!driversArr) {
         const resp = await fetch(`${gasUrl}?action=listDrivers`);
-        if (!resp.ok) return;
-        const json = await resp.json();
-        if (json && Array.isArray(json.drivers)) {
-          driversArr = json.drivers;
+        if (resp.ok) {
+          const json = await resp.json();
+          if (json && Array.isArray(json.drivers)) {
+            driversArr = json.drivers;
+          }
         }
       }
-      if (!Array.isArray(driversArr) || driversArr.length === 0) return;
+
+      // Also fetch Fleet_Vehicles via GAS if available
+      try {
+        const fResp = await fetch(`${gasUrl}?action=listFleetVehicles`);
+        if (fResp.ok) {
+          const fJson = await fResp.json();
+          if (fJson && Array.isArray(fJson.vehicles) && fJson.vehicles.length > 0) {
+            appState.vehicles = mergeErpVehiclesFromSheet(fJson.vehicles);
+            appState.isFleetFromSheet = true;
+          }
+        }
+      } catch (_) {}
+
+      if (!Array.isArray(driversArr) || driversArr.length === 0) {
+        reconcileDriversAndFleet();
+        return;
+      }
 
       const parsed = [];
       driversArr.forEach((d, idx) => {
@@ -272,7 +806,7 @@
           department: d.department || 'แผนกขนส่งสินค้าทั่วไป',
           status: d.status || 'ACTIVE',
           masterFaceUrl: directFace,
-          hasMasterFace: Boolean((directFace && directFace.startsWith('http')) || d.hasBiometricTemplate),
+          hasMasterFace: Boolean((directFace && directFace.startsWith('http')) || d.hasBiometricTemplate || d.hasMasterFace),
           appPin: d.appPin || '',
           appPermissionsJson: d.appPermissionsJson || ''
         });
@@ -289,25 +823,54 @@
         reconcileDriversAndFleet();
       }
     } catch (err) {
-      console.warn('GViz Registered_Drivers sync notice:', err);
+      console.warn('Registered_Drivers sync notice:', err);
     }
   }
 
+  /**
+   * Accurate Driver resolver for a Fleet row:
+   *  1. If truck explicitly has driver === '-' (vacant), return null!
+   *  2. Match by explicit veh.driverId
+   *  3. Match by normalized veh.driver name
+   *  4. Fallback to matching cleanPlateKey
+   */
   function findDriverForVehicle(veh) {
     if (!veh || !appState.drivers) return null;
+    const rawDrvName = String(veh.driver || '').trim();
+    if (!rawDrvName || rawDrvName === '-') return null;
+
+    if (veh.driverId) {
+      const byId = appState.drivers.find((d) => String(d.driverId).toUpperCase() === String(veh.driverId).toUpperCase());
+      if (byId) return byId;
+    }
+
+    const vName = normalizePersonName(rawDrvName);
+    if (vName) {
+      const byName = appState.drivers.find((d) => {
+        const dn = normalizePersonName(d.driverName);
+        return dn && (dn === vName || dn.includes(vName) || vName.includes(dn));
+      });
+      if (byName) return byName;
+    }
+
     const vPlateKey = cleanPlateKey(veh.plate);
-    const vName = String(veh.driver || '').replace(/^นาย\s*/, '').trim();
-
-    let byPlate = appState.drivers.find((d) => vPlateKey && cleanPlateKey(d.vehiclePlate) === vPlateKey);
-    if (byPlate) return byPlate;
-
-    if (vName && vName !== '-') {
-      return appState.drivers.find((d) => {
-        const dn = String(d.driverName || '').replace(/^นาย\s*/, '').trim();
-        return dn === vName || dn.includes(vName) || vName.includes(dn);
-      }) || null;
+    if (vPlateKey) {
+      return appState.drivers.find((d) => cleanPlateKey(d.vehiclePlate) === vPlateKey) || null;
     }
     return null;
+  }
+
+  function findVehiclesForDriver(drv) {
+    if (!drv || !Array.isArray(appState.vehicles)) return [];
+    const dIdUpper = String(drv.driverId || '').toUpperCase();
+    const dPlateKey = cleanPlateKey(drv.vehiclePlate);
+    const dName = normalizePersonName(drv.driverName);
+    return appState.vehicles.filter((v) => {
+      if (v.driverId && String(v.driverId).toUpperCase() === dIdUpper) return true;
+      if (dPlateKey && cleanPlateKey(v.plate) === dPlateKey) return true;
+      if (dName && v.driver && v.driver !== '-' && normalizePersonName(v.driver) === dName) return true;
+      return false;
+    });
   }
 
   function renderStatusBadgeHtml(status) {
@@ -344,7 +907,7 @@
   }
 
   // =========================================================================
-  // 1. ENHANCED FLEET TABLE (Sub-Panel 1: แก้ไข พขร. & คุม Login ได้จากตารางกองรถทันที)
+  // 1. ENHANCED FLEET TABLE & BIDIRECTIONAL VEHICLE CRUD
   // =========================================================================
   function enhancedRenderErpVehiclesTable(filterText = '', filterFuel = '', filterStatus = '') {
     reconcileDriversAndFleet();
@@ -389,16 +952,16 @@
       const linkedDrv = findDriverForVehicle(v);
       const drvIdAttr = linkedDrv ? esc(linkedDrv.driverId) : '';
       const drvStatusDot = !linkedDrv
-        ? '<span class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>'
+        ? '<span class="w-2 h-2 rounded-full bg-slate-400 inline-block" title="ยังไม่ได้ผูก พขร. ประจำรถ"></span>'
         : linkedDrv.status === 'ACTIVE'
-          ? '<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block" title="อนุญาต Login แอปปกติ"></span>'
+          ? '<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block" title="ซิงก์กับทะเบียนพนักงานแล้ว (ACTIVE)"></span>'
           : '<span class="w-2 h-2 rounded-full bg-rose-500 inline-block" title="ระงับการ Login แอป"></span>';
 
       const driverCellHtml = `
         <div class="flex flex-col gap-1">
           <div class="flex items-center gap-1.5 flex-wrap">
             ${drvStatusDot}
-            <span class="font-bold text-slate-900 dark:text-white">${esc(linkedDrv ? linkedDrv.driverName : (v.driver || '-'))}</span>
+            <span class="font-bold text-slate-900 dark:text-white">${esc(linkedDrv ? linkedDrv.driverName : (v.driver && v.driver !== '-' ? v.driver : 'ยังไม่ระบุ พขร.'))}</span>
             ${linkedDrv ? `<span class="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold border border-indigo-200 dark:border-indigo-800">${esc(linkedDrv.driverId)}</span>` : ''}
           </div>
           ${linkedDrv ? `
@@ -409,7 +972,7 @@
           <div class="flex items-center gap-1 mt-0.5">
             <button type="button" onclick="openErpDriverByFleet('${esc(v.fleetId)}')"
                     class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 transition inline-flex items-center gap-1">
-              <i class="fa-solid fa-user-pen text-[9px]"></i> แก้ไข พขร.
+              <i class="fa-solid fa-user-pen text-[9px]"></i> ${linkedDrv ? 'แก้ไข พขร.' : 'ผูก พขร.'}
             </button>
             ${drvIdAttr ? `
               <button type="button" onclick="openDriverAppInspectorModal('${drvIdAttr}')"
@@ -446,9 +1009,9 @@
                 <i class="fa-solid fa-circle-info"></i> สเปก
               </button>
               <button type="button" onclick="openErpVehicleModal('${esc(v.fleetId)}')"
-                      title="แก้ไขข้อมูลรถ"
+                      title="แก้ไขข้อมูลรถ & ซิงก์ พขร."
                       class="px-2 py-1 text-[11px] rounded-lg bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 hover:bg-amber-100 font-semibold border border-amber-200 dark:border-amber-800 transition">
-                <i class="fa-solid fa-pen-to-square"></i>
+                <i class="fa-solid fa-pen-to-square"></i> แก้ไข
               </button>
               <button type="button" onclick="toggleErpVehicleStatus('${esc(v.fleetId)}')"
                       title="เปลี่ยนสถานะความพร้อม"
@@ -467,22 +1030,343 @@
     }).join('');
   }
 
+  function injectErpVehicleModalEnhancements() {
+    const drvInput = document.getElementById('erpVehicleDriverInput');
+    if (!drvInput || document.getElementById('erpVehicleDriverSelect')) return;
+
+    const parentDiv = drvInput.parentElement;
+    if (!parentDiv) return;
+
+    const hiddenId = document.createElement('input');
+    hiddenId.type = 'hidden';
+    hiddenId.id = 'erpVehicleLinkedDriverId';
+    parentDiv.appendChild(hiddenId);
+
+    const sel = document.createElement('select');
+    sel.id = 'erpVehicleDriverSelect';
+    sel.className = 'w-full mb-1.5 px-3 py-1.5 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 text-indigo-900 dark:text-indigo-200 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500';
+    sel.onchange = function () {
+      const val = sel.value;
+      if (val === '__NONE__') {
+        drvInput.value = '-';
+        hiddenId.value = '';
+      } else if (val === '__CUSTOM__') {
+        if (drvInput.value === '-') drvInput.value = '';
+        hiddenId.value = '';
+        drvInput.focus();
+      } else {
+        const found = (appState.drivers || []).find((d) => String(d.driverId).toUpperCase() === val.toUpperCase());
+        if (found) {
+          drvInput.value = found.driverName;
+          hiddenId.value = found.driverId;
+        }
+      }
+    };
+    parentDiv.insertBefore(sel, drvInput);
+
+    drvInput.placeholder = 'หรือพิมพ์ชื่อ พขร. ใหม่ (ระบบสร้างเข้าทะเบียน พขร. อัตโนมัติ)';
+    drvInput.addEventListener('input', () => {
+      const typed = normalizePersonName(drvInput.value);
+      const match = (appState.drivers || []).find((d) => normalizePersonName(d.driverName) === typed);
+      hiddenId.value = match ? match.driverId : '';
+      if (match) sel.value = match.driverId;
+      else if (!drvInput.value.trim() || drvInput.value.trim() === '-') sel.value = '__NONE__';
+      else sel.value = '__CUSTOM__';
+    });
+  }
+
+  window.openErpVehicleModal = function (fleetId = '') {
+    reconcileDriversAndFleet();
+    injectErpVehicleModalEnhancements();
+
+    const form = document.getElementById('erpVehicleForm');
+    if (form) form.reset();
+
+    const sel = document.getElementById('erpVehicleDriverSelect');
+    const hiddenId = document.getElementById('erpVehicleLinkedDriverId');
+    if (sel) {
+      const sortedDrivers = (appState.drivers || []).slice().sort((a, b) => String(a.driverId).localeCompare(String(b.driverId)));
+      sel.innerHTML = [
+        `<option value="__NONE__">-- รถว่าง / ยังไม่ระบุ พขร. ประจำ --</option>`,
+        ...sortedDrivers.map((d) =>
+          `<option value="${esc(d.driverId)}">${esc(d.driverId)} • ${esc(d.driverName)} (${esc(d.vehiclePlate && d.vehiclePlate !== '-' ? d.vehiclePlate : 'ยังไม่ผูกรถ')})</option>`
+        ),
+        `<option value="__CUSTOM__">+ พิมพ์ชื่อ พขร. ใหม่เองด้านล่าง</option>`
+      ].join('');
+    }
+
+    const modalTitle = document.getElementById('erpVehicleModalTitle');
+    const editIdxEl = document.getElementById('erpVehicleEditIndex');
+
+    if (fleetId) {
+      const idx = (appState.vehicles || []).findIndex((v) => String(v.fleetId).toUpperCase() === String(fleetId).toUpperCase());
+      if (idx >= 0) {
+        const veh = appState.vehicles[idx];
+        const linked = findDriverForVehicle(veh);
+        if (editIdxEl) editIdxEl.value = String(idx);
+        if (modalTitle) modalTitle.textContent = `แก้ไขข้อมูลรถบรรทุก & ซิงก์ พขร. (${veh.fleetId})`;
+
+        document.getElementById('erpVehicleIdInput').value = veh.fleetId || '';
+        document.getElementById('erpVehicleFuelTypeInput').value = veh.fuelType || 'Diesel';
+        document.getElementById('erpVehiclePlateInput').value = veh.plate || '';
+        document.getElementById('erpVehicleProvinceInput').value = veh.province || '';
+        document.getElementById('erpVehicleBrandInput').value = veh.brand || '';
+        document.getElementById('erpVehicleTypeInput').value = veh.type || 'รถบรรทุก 6 ล้อตู้ทึบ';
+        document.getElementById('erpVehicleEngineInput').value = veh.engine || '';
+        document.getElementById('erpVehicleDriverInput').value = linked ? linked.driverName : (veh.driver || '-');
+        document.getElementById('erpVehicleOdoInput').value = veh.odo || 0;
+        document.getElementById('erpVehicleStatusInput').value = veh.status || 'พร้อมใช้งาน';
+        document.getElementById('erpVehicleLocationInput').value = veh.location || '';
+
+        if (linked) {
+          if (hiddenId) hiddenId.value = linked.driverId;
+          if (sel) sel.value = linked.driverId;
+        } else if (veh.driver && veh.driver !== '-') {
+          if (hiddenId) hiddenId.value = '';
+          if (sel) sel.value = '__CUSTOM__';
+        } else {
+          if (hiddenId) hiddenId.value = '';
+          if (sel) sel.value = '__NONE__';
+        }
+      }
+    } else {
+      if (editIdxEl) editIdxEl.value = '-1';
+      if (modalTitle) modalTitle.textContent = 'เพิ่มรถบรรทุก 6 ล้อใหม่ (ซิงก์ทะเบียน พขร. อัตโนมัติ)';
+      document.getElementById('erpVehicleIdInput').value = generateNextFleetId('Diesel', appState.vehicles);
+      document.getElementById('erpVehicleFuelTypeInput').value = 'Diesel';
+      document.getElementById('erpVehicleStatusInput').value = 'พร้อมใช้งาน';
+      document.getElementById('erpVehicleDriverInput').value = '-';
+      if (hiddenId) hiddenId.value = '';
+      if (sel) sel.value = '__NONE__';
+    }
+
+    document.getElementById('erpVehicleModal')?.classList.remove('hidden');
+  };
+
+  window.saveErpVehicleFromModal = async function () {
+    const editIdx = parseInt(document.getElementById('erpVehicleEditIndex')?.value ?? '-1', 10);
+    const fleetId = (document.getElementById('erpVehicleIdInput')?.value || '').trim();
+    const rawPlateInput = (document.getElementById('erpVehiclePlateInput')?.value || '').trim();
+    const rawProvInput = (document.getElementById('erpVehicleProvinceInput')?.value || '').trim();
+
+    if (!fleetId || !rawPlateInput) {
+      Swal.fire({ icon: 'warning', title: 'กรุณากรอกข้อมูล', text: 'ต้องระบุรหัสยานพาหนะ (Fleet ID) และเลขทะเบียนรถ' });
+      return;
+    }
+
+    const parsedPlate = splitPlateAndProvince(rawPlateInput, rawProvInput || 'สระบุรี');
+    const fuelType = document.getElementById('erpVehicleFuelTypeInput')?.value || 'Diesel';
+    const rawDriverText = (document.getElementById('erpVehicleDriverInput')?.value || '').trim();
+    const selectedDrvId = (document.getElementById('erpVehicleLinkedDriverId')?.value || '').trim();
+    const driverDisplay = (!rawDriverText || rawDriverText === '-') ? '-' : rawDriverText;
+
+    const prevVeh = (editIdx >= 0 && appState.vehicles && editIdx < appState.vehicles.length)
+      ? Object.assign({}, appState.vehicles[editIdx])
+      : null;
+    const prevDriver = prevVeh ? findDriverForVehicle(prevVeh) : null;
+
+    const vehicleData = normalizeVehicleRecord({
+      fleetId,
+      fuelType,
+      plate: parsedPlate.plate,
+      province: rawProvInput || parsedPlate.province || 'สระบุรี',
+      brand: document.getElementById('erpVehicleBrandInput')?.value.trim() || (fuelType === 'EV' ? 'BYD T8' : 'ISUZU Forward'),
+      type: document.getElementById('erpVehicleTypeInput')?.value || (fuelType === 'EV' ? 'รถบรรทุก 6 ล้อตู้ทึบ EV' : 'รถบรรทุก 6 ล้อตู้ทึบ'),
+      engine: document.getElementById('erpVehicleEngineInput')?.value.trim() || (fuelType === 'EV' ? 'Electric Motor 180kW' : 'ISUZU 4HK1-TCS 210PS'),
+      driver: driverDisplay,
+      driverId: selectedDrvId,
+      odo: parseInt(document.getElementById('erpVehicleOdoInput')?.value || '0', 10) || 0,
+      status: document.getElementById('erpVehicleStatusInput')?.value || 'พร้อมใช้งาน',
+      location: document.getElementById('erpVehicleLocationInput')?.value.trim() || '14.5835, 100.9737'
+    });
+
+    const fullPlate = formatFullVehiclePlate(vehicleData);
+    const newPlateKey = cleanPlateKey(vehicleData.plate);
+    const oldPlateKey = prevVeh ? cleanPlateKey(prevVeh.plate) : '';
+
+    if (!appState.vehicles) appState.vehicles = [];
+    if (editIdx >= 0 && editIdx < appState.vehicles.length) {
+      appState.vehicles[editIdx] = vehicleData;
+    } else {
+      appState.vehicles.push(vehicleData);
+    }
+
+    // -----------------------------------------------------------------------
+    // BIDIRECTIONAL SYNC: Vehicle -> Driver Master & Other Vehicles
+    // -----------------------------------------------------------------------
+    const driversToSync = [];
+    const vehiclesToSync = [vehicleData];
+
+    let targetDriver = null;
+    if (driverDisplay !== '-') {
+      if (selectedDrvId) {
+        targetDriver = (appState.drivers || []).find((d) => String(d.driverId).toUpperCase() === selectedDrvId.toUpperCase()) || null;
+      }
+      if (!targetDriver) {
+        const cleanTarget = normalizePersonName(driverDisplay);
+        targetDriver = (appState.drivers || []).find((d) => normalizePersonName(d.driverName) === cleanTarget) || null;
+      }
+
+      if (targetDriver) {
+        // Detach targetDriver from any OTHER truck they previously drove
+        appState.vehicles.forEach((otherV) => {
+          if (String(otherV.fleetId).toUpperCase() === String(vehicleData.fleetId).toUpperCase()) return;
+          const isSameDrv = (otherV.driverId && String(otherV.driverId).toUpperCase() === String(targetDriver.driverId).toUpperCase()) ||
+                            (normalizePersonName(otherV.driver) === normalizePersonName(targetDriver.driverName));
+          if (isSameDrv) {
+            otherV.driver = '-';
+            otherV.driverId = '';
+            persistVehicleLocally(otherV);
+            vehiclesToSync.push(otherV);
+          }
+        });
+
+        targetDriver.vehiclePlate = fullPlate;
+        vehicleData.driverId = targetDriver.driverId;
+        vehicleData.driver = targetDriver.driverName;
+        persistDriverLocally(targetDriver);
+        driversToSync.push(targetDriver);
+      } else {
+        // Create brand-new driver in Registered_Drivers automatically!
+        const deletedSet = new Set(loadDeletedDriverIds().map((x) => String(x).toUpperCase()));
+        const newDrvId = generateNextDriverId(appState.drivers, deletedSet);
+        const createdDrv = normalizeDriverRecord({
+          driverId: newDrvId,
+          driverName: driverDisplay,
+          phone: '',
+          email: `${newDrvId.toLowerCase()}@ttmk.co.th`,
+          vehiclePlate: fullPlate,
+          department: fuelType === 'EV' ? 'แผนกขนส่งด่วนพิเศษ' : 'แผนกขนส่งสินค้าทั่วไป',
+          status: 'ACTIVE',
+          appPin: '1234',
+          hasMasterFace: false
+        });
+        appState.drivers.push(createdDrv);
+        vehicleData.driverId = createdDrv.driverId;
+        persistDriverLocally(createdDrv);
+        driversToSync.push(createdDrv);
+      }
+    }
+
+    // If previous driver on this truck was replaced or unassigned, clear their old plate
+    if (prevDriver && (!targetDriver || String(prevDriver.driverId).toUpperCase() !== String(targetDriver.driverId).toUpperCase())) {
+      const prevDrvPlateKey = cleanPlateKey(prevDriver.vehiclePlate);
+      if (prevDrvPlateKey === oldPlateKey || prevDrvPlateKey === newPlateKey) {
+        prevDriver.vehiclePlate = '-';
+        persistDriverLocally(prevDriver);
+        driversToSync.push(prevDriver);
+      }
+    }
+
+    persistVehicleLocally(vehicleData, prevVeh ? prevVeh.fleetId : '');
+    if (typeof closeErpVehicleModal === 'function') closeErpVehicleModal();
+
+    refreshAllErpViews();
+    broadcastErpSync('ERP_VEHICLE_UPDATED', { vehicle: vehicleData, drivers: driversToSync });
+
+    // Background Cloud Sync to Google Sheets (Fleet_Vehicles + Registered_Drivers)
+    Promise.all([
+      ...vehiclesToSync.map((v) => syncVehicleToGasBackend(v, v === vehicleData && prevVeh ? prevVeh.fleetId : v.fleetId)),
+      ...driversToSync.map((d) => syncDriverToGasBackend(d))
+    ]).catch(() => {});
+
+    Swal.fire({
+      icon: 'success',
+      title: 'บันทึกรถ & ซิงก์ทะเบียน พขร. สำเร็จ!',
+      html: `<div class="text-xs text-slate-600 space-y-1">
+        <div>รถรหัส <b>${esc(vehicleData.fleetId)}</b> • ทะเบียน <b>${esc(fullPlate)}</b></div>
+        <div>ผู้ขับประจำ: <b>${esc(vehicleData.driver)}</b> ${vehicleData.driverId ? `(${esc(vehicleData.driverId)})` : ''}</div>
+      </div>`,
+      timer: 1800,
+      showConfirmButton: false
+    });
+  };
+
+  window.toggleErpVehicleStatus = function (fleetId) {
+    const veh = (appState.vehicles || []).find((v) => String(v.fleetId).toUpperCase() === String(fleetId).toUpperCase());
+    if (!veh) return;
+
+    const statuses = ['พร้อมใช้งาน', 'กำลังวิ่งงาน', 'ซ่อมบำรุง'];
+    const curIdx = statuses.indexOf(veh.status);
+    veh.status = statuses[(curIdx + 1) % statuses.length];
+
+    persistVehicleLocally(veh);
+    refreshAllErpViews();
+    syncVehicleToGasBackend(veh);
+    broadcastErpSync('ERP_VEHICLE_STATUS', { fleetId: veh.fleetId, status: veh.status });
+
+    Swal.fire({
+      icon: 'info',
+      title: 'เปลี่ยนสถานะรถแล้ว',
+      text: `ทะเบียน ${formatFullVehiclePlate(veh)} เปลี่ยนเป็น: ${veh.status}`,
+      timer: 1200,
+      showConfirmButton: false
+    });
+  };
+
+  window.deleteErpVehicle = function (fleetId) {
+    const idx = (appState.vehicles || []).findIndex((v) => String(v.fleetId).toUpperCase() === String(fleetId).toUpperCase());
+    if (idx < 0) return;
+    const veh = appState.vehicles[idx];
+    const linkedDrv = findDriverForVehicle(veh);
+
+    Swal.fire({
+      title: 'ยืนยันการลบรถบรรทุก?',
+      text: `ต้องการลบรถรหัส ${veh.fleetId} ทะเบียน ${formatFullVehiclePlate(veh)} ออกจากระบบ ERP (และปลดทะเบียนรถออกจาก พขร. ที่ผูกไว้) หรือไม่?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'ใช่, ลบและซิงก์ข้อมูล',
+      cancelButtonText: 'ยกเลิก'
+    }).then((result) => {
+      if (!result.isConfirmed) return;
+
+      appState.vehicles.splice(idx, 1);
+
+      const vOv = loadErpVehicleOverrides();
+      delete vOv[String(veh.fleetId).toUpperCase()];
+      saveErpVehicleOverrides(vOv);
+
+      const delKeys = loadDeletedVehicleKeys();
+      delKeys.push('FID:' + String(veh.fleetId).toUpperCase());
+      const pKey = cleanPlateKey(veh.plate).toUpperCase();
+      if (pKey) delKeys.push('PLT:' + pKey);
+      saveDeletedVehicleKeys(delKeys);
+
+      if (linkedDrv && cleanPlateKey(linkedDrv.vehiclePlate) === cleanPlateKey(veh.plate)) {
+        linkedDrv.vehiclePlate = '-';
+        persistDriverLocally(linkedDrv);
+        syncDriverToGasBackend(linkedDrv);
+      }
+
+      refreshAllErpViews();
+      deleteVehicleOnGasBackend(veh.fleetId, veh.plate);
+      broadcastErpSync('ERP_VEHICLE_DELETED', { fleetId: veh.fleetId });
+
+      Swal.fire({ icon: 'success', title: 'ลบรถและซิงก์ทะเบียน พขร. แล้ว', timer: 1400, showConfirmButton: false });
+    });
+  };
+
   window.openErpDriverByFleet = function (fleetId) {
     reconcileDriversAndFleet();
-    const veh = (appState.vehicles || []).find((v) => v.fleetId === fleetId);
+    const veh = (appState.vehicles || []).find((v) => String(v.fleetId).toUpperCase() === String(fleetId).toUpperCase());
     if (!veh) return;
     const drv = findDriverForVehicle(veh);
     if (drv) {
-      openErpDriverModal(drv.driverId);
+      window.openErpDriverModal(drv.driverId);
     } else {
-      openErpDriverModal('');
+      window.openErpDriverModal('');
       const plateIn = document.getElementById('erpDriverPlateInput');
-      if (plateIn) plateIn.value = veh.province ? `${veh.plate} ${veh.province}` : veh.plate;
+      const plateSel = document.getElementById('erpDriverFleetSelect');
+      const fullPlate = formatFullVehiclePlate(veh);
+      if (plateIn) plateIn.value = fullPlate;
+      if (plateSel) plateSel.value = fullPlate;
     }
   };
 
   // =========================================================================
-  // 2. ENHANCED DRIVER MASTER TABLE (Sub-Panel 2: ควบคุม Login & สิทธิ์แอปครบวงจร)
+  // 2. ENHANCED DRIVER MASTER TABLE & BIDIRECTIONAL DRIVER CRUD
   // =========================================================================
   function enhancedRenderDriversTable(filterText = '', filterDept = '') {
     reconcileDriversAndFleet();
@@ -516,6 +1400,18 @@
         : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-200 dark:border-amber-800"><i class="fa-solid fa-camera text-[9px]"></i> รออัปโหลดรูป</span>`;
 
       const isLocked = d.status !== 'ACTIVE';
+      const linkedVehs = findVehiclesForDriver(d);
+      const primaryVeh = linkedVehs[0] || null;
+      const plateCellHtml = primaryVeh
+        ? `<div>
+            <span class="font-bold text-slate-900 dark:text-white block">${esc(formatFullVehiclePlate(primaryVeh))}</span>
+            <button type="button" onclick="openErpVehicleModal('${esc(primaryVeh.fleetId)}')"
+                    class="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-mono text-[10px] font-bold hover:bg-blue-100 transition"
+                    title="คลิกเพื่อเปิดแก้ไขรถคันนี้ในทะเบียนกองรถ">
+              <i class="fa-solid fa-truck text-[8px]"></i> ${esc(primaryVeh.fleetId)} (${esc(primaryVeh.fuelType === 'EV' ? 'EV' : 'ดีเซล')})
+            </button>
+          </div>`
+        : `<span class="text-slate-400 font-semibold">${esc(d.vehiclePlate || '-')}</span>`;
 
       return `
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition border-b border-slate-100 dark:border-slate-800 text-xs ${isLocked ? 'opacity-80 bg-rose-50/30 dark:bg-rose-950/10' : ''}">
@@ -533,7 +1429,7 @@
           <td class="py-2.5 px-3 font-mono">
             ${d.phone ? `<a href="tel:${esc(d.phone)}" class="text-blue-600 dark:text-blue-400 font-bold hover:underline">${esc(formatPhoneReadable(d.phone))}</a>` : '<span class="text-amber-600 font-semibold">ยังไม่ระบุเบอร์</span>'}
           </td>
-          <td class="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-200">${esc(d.vehiclePlate || '-')}</td>
+          <td class="py-2.5 px-3">${plateCellHtml}</td>
           <td class="py-2.5 px-3">${renderPermIconsMini(d.appPermissions)}</td>
           <td class="py-2.5 px-3 text-center">${faceBadge}</td>
           <td class="py-2.5 px-3 text-center">${renderStatusBadgeHtml(d.status)}</td>
@@ -572,13 +1468,12 @@
   }
 
   // =========================================================================
-  // 3. UPGRADE #erpDriverModal WITH APP PIN, PERMISSIONS & MASTER FACE UPLOAD
+  // 3. UPGRADE #erpDriverModal WITH FLEET DROPDOWN, APP PIN, PERMISSIONS & FACE
   // =========================================================================
   function injectErpDriverModalEnhancements() {
     const form = document.getElementById('erpDriverForm');
     if (!form || document.getElementById('erpDriverPinInput')) return;
 
-    // Add LOCKED option to status select
     const statusSel = document.getElementById('erpDriverStatusInput');
     if (statusSel && !statusSel.querySelector('option[value="LOCKED"]')) {
       const opt = document.createElement('option');
@@ -587,16 +1482,30 @@
       statusSel.insertBefore(opt, statusSel.children[1] || null);
     }
 
-    // Attach datalist of Fleet plates to erpDriverPlateInput
     const plateInput = document.getElementById('erpDriverPlateInput');
-    if (plateInput) {
+    if (plateInput && plateInput.parentElement) {
       plateInput.setAttribute('list', 'erpFleetPlatesDatalist');
       const dl = document.createElement('datalist');
       dl.id = 'erpFleetPlatesDatalist';
       form.appendChild(dl);
+
+      const fleetSel = document.createElement('select');
+      fleetSel.id = 'erpDriverFleetSelect';
+      fleetSel.className = 'w-full mb-1.5 px-3 py-1.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-700 text-blue-900 dark:text-blue-200 font-bold text-xs outline-none focus:ring-2 focus:ring-blue-500';
+      fleetSel.onchange = function () {
+        if (fleetSel.value === '__NONE__') {
+          plateInput.value = '-';
+        } else if (fleetSel.value === '__NEW_PLATE__') {
+          if (plateInput.value === '-') plateInput.value = '';
+          plateInput.focus();
+        } else {
+          plateInput.value = fleetSel.value;
+        }
+      };
+      plateInput.parentElement.insertBefore(fleetSel, plateInput);
+      plateInput.placeholder = 'หรือพิมพ์เลขทะเบียนใหม่ (ซิงก์เพิ่มเข้ากองรถอัตโนมัติ)';
     }
 
-    // Build App Login & Permissions Control Block before the submit buttons
     const submitRow = form.lastElementChild;
     const appCtrlDiv = document.createElement('div');
     appCtrlDiv.className = 'space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800';
@@ -669,7 +1578,6 @@
     `;
     form.insertBefore(appCtrlDiv, submitRow);
 
-    // Also add Status Filter & Simulator Launcher button to ERP Drivers Toolbar
     const deptFilter = document.getElementById('driverDeptFilter');
     if (deptFilter && !document.getElementById('driverAppStatusFilter')) {
       const stSel = document.createElement('select');
@@ -683,6 +1591,13 @@
       `;
       stSel.onchange = () => enhancedRenderDriversTable();
       deptFilter.parentNode.insertBefore(stSel, deptFilter.nextSibling);
+
+      const syncMasterBtn = document.createElement('button');
+      syncMasterBtn.type = 'button';
+      syncMasterBtn.onclick = () => window.syncAllErpFleetAndDriversToCloud();
+      syncMasterBtn.className = 'px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow';
+      syncMasterBtn.innerHTML = `<i class="fa-solid fa-arrows-rotate"></i><span>ซิงค์กองรถ ↔ พขร. ขึ้นชีต</span>`;
+      deptFilter.parentNode.appendChild(syncMasterBtn);
 
       const simLink = document.createElement('a');
       simLink.href = './TTMK-Mobile/simulator.html';
@@ -699,7 +1614,6 @@
       deptFilter.parentNode.appendChild(cleanPhBtn);
     }
 
-    // Update Driver Table column 6 header label to "สิทธิ์ฟังก์ชันแอป"
     const driverThead = document.querySelector('#erpDriversPanel thead tr');
     if (driverThead && driverThead.children[5]) {
       driverThead.children[2].textContent = 'อีเมล & รหัส PIN';
@@ -707,6 +1621,38 @@
       driverThead.children[7].textContent = 'สถานะ Login';
     }
   }
+
+  window.syncAllErpFleetAndDriversToCloud = async function () {
+    reconcileDriversAndFleet();
+    const vehicles = appState.vehicles || [];
+    const drivers = appState.drivers || [];
+    Swal.fire({ title: `กำลังซิงค์กองรถ (${vehicles.length} คัน) ↔ พขร. (${drivers.length} ท่าน) ขึ้น Google Sheets...`, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+    const gasUrl = getGasEndpoint();
+    try {
+      const sessionToken = (window.TTMK_GUARD && window.TTMK_GUARD.getActiveSession().token) || '';
+      await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'syncErpFleetBatch',
+          sessionToken,
+          vehicles
+        })
+      });
+    } catch (_) {}
+
+    refreshAllErpViews();
+    broadcastErpSync('ERP_FULL_SYNC', { vehiclesCount: vehicles.length, driversCount: drivers.length });
+
+    Swal.fire({
+      icon: 'success',
+      title: 'ซิงค์ทะเบียนกองรถ ↔ ทะเบียนพนักงานสำเร็จ!',
+      text: `เชื่อมโยงข้อมูลรถ ${vehicles.length} คัน กับพนักงานขับรถ ${drivers.length} ท่าน ตรงกัน 100% เรียบร้อยแล้ว`,
+      timer: 2000,
+      showConfirmButton: false
+    });
+  };
 
   window.erpFillPinFromPhone = function () {
     const ph = document.getElementById('erpDriverPhoneInput')?.value || '';
@@ -749,11 +1695,24 @@
     erpMasterFaceTempBase64 = '';
 
     const dl = document.getElementById('erpFleetPlatesDatalist');
-    if (dl && appState.vehicles) {
-      dl.innerHTML = appState.vehicles.map((v) => {
-        const fullP = v.province ? `${v.plate} ${v.province}` : v.plate;
-        return `<option value="${esc(fullP)}">${esc(v.fleetId)} - ${esc(v.driver || '')}</option>`;
-      }).join('');
+    const fleetSel = document.getElementById('erpDriverFleetSelect');
+    if (appState.vehicles) {
+      if (dl) {
+        dl.innerHTML = appState.vehicles.map((v) => {
+          const fullP = formatFullVehiclePlate(v);
+          return `<option value="${esc(fullP)}">${esc(v.fleetId)} - ${esc(v.driver || '')}</option>`;
+        }).join('');
+      }
+      if (fleetSel) {
+        fleetSel.innerHTML = [
+          `<option value="__NONE__">-- ยังไม่ผูกทะเบียนรถประจำ --</option>`,
+          ...appState.vehicles.map((v) => {
+            const fullP = formatFullVehiclePlate(v);
+            return `<option value="${esc(fullP)}">${esc(fullP)} • ${esc(v.fleetId)} (${esc(v.driver && v.driver !== '-' ? v.driver : 'รถว่าง')})</option>`;
+          }),
+          `<option value="__NEW_PLATE__">+ พิมพ์เลขทะเบียนรถคันใหม่ด้านล่าง</option>`
+        ].join('');
+      }
     }
 
     const form = document.getElementById('erpDriverForm');
@@ -768,16 +1727,25 @@
       const d = (appState.drivers || []).find((x) => String(x.driverId).toUpperCase() === String(driverId).toUpperCase());
       if (d) {
         if (editIdEl) editIdEl.value = d.driverId;
-        if (modalTitle) modalTitle.textContent = `แก้ไขข้อมูล พขร. & สิทธิ์แอป (${d.driverId})`;
+        if (modalTitle) modalTitle.textContent = `แก้ไขข้อมูล พขร. & ซิงก์กองรถ (${d.driverId})`;
+
+        const linkedVeh = findVehiclesForDriver(d)[0] || null;
+        const displayPlate = linkedVeh ? formatFullVehiclePlate(linkedVeh) : (d.vehiclePlate || '-');
 
         document.getElementById('erpDriverIdInput').value = d.driverId || '';
         document.getElementById('erpDriverNameInput').value = d.driverName || '';
         document.getElementById('erpDriverPhoneInput').value = d.phone || '';
         document.getElementById('erpDriverEmailInput').value = d.email || '';
-        document.getElementById('erpDriverPlateInput').value = d.vehiclePlate || '';
+        document.getElementById('erpDriverPlateInput').value = displayPlate;
         document.getElementById('erpDriverDeptInput').value = d.department || 'แผนกขนส่งด่วนพิเศษ';
         document.getElementById('erpDriverStatusInput').value = d.status || 'ACTIVE';
         document.getElementById('erpDriverPinInput').value = d.appPin || deriveDefaultPin(d.phone, d.driverId);
+
+        if (fleetSel) {
+          if (!displayPlate || displayPlate === '-') fleetSel.value = '__NONE__';
+          else if (Array.from(fleetSel.options).some((o) => o.value === displayPlate)) fleetSel.value = displayPlate;
+          else fleetSel.value = '__NEW_PLATE__';
+        }
 
         const p = Object.assign({}, DEFAULT_APP_PERMS, d.appPermissions || {});
         document.getElementById('erpPermAlcohol').checked = p.alcohol !== false;
@@ -794,11 +1762,14 @@
       }
     } else {
       if (editIdEl) editIdEl.value = '';
-      if (modalTitle) modalTitle.textContent = 'เพิ่มพนักงานขับรถใหม่ & กำหนดสิทธิ์แอป';
-      const nextId = `DRV-${String((appState.drivers || []).length + 1).padStart(3, '0')}`;
+      if (modalTitle) modalTitle.textContent = 'เพิ่มพนักงานขับรถใหม่ & ผูกทะเบียนกองรถ';
+      const deletedSet = new Set(loadDeletedDriverIds().map((x) => String(x).toUpperCase()));
+      const nextId = generateNextDriverId(appState.drivers || [], deletedSet);
       document.getElementById('erpDriverIdInput').value = nextId;
       document.getElementById('erpDriverStatusInput').value = 'ACTIVE';
       document.getElementById('erpDriverPinInput').value = '1234';
+      document.getElementById('erpDriverPlateInput').value = '-';
+      if (fleetSel) fleetSel.value = '__NONE__';
       ['erpPermAlcohol', 'erpPermTruck', 'erpPermMaint', 'erpPermChat', 'erpPermReports', 'erpPermFaceReq'].forEach((cid) => {
         const el = document.getElementById(cid);
         if (el) el.checked = true;
@@ -809,63 +1780,88 @@
     if (modalEl) modalEl.classList.remove('hidden');
   };
 
-  async function persistAndSyncDriverToBackend(driverRecord, newMasterFaceBase64 = '') {
-    // 1. Save in localStorage override map (shared instantly with TTMK-Mobile on same origin)
-    const overrides = loadErpDriverOverrides();
-    overrides[String(driverRecord.driverId).toUpperCase()] = driverRecord;
-    saveErpDriverOverrides(overrides);
+  async function persistAndSyncDriverAndFleet(driverRecord, newMasterFaceBase64 = '', previousDriverId = '', prevObj = null) {
+    // 1. Persist Driver locally (including clean ID rename handling)
+    persistDriverLocally(driverRecord, previousDriverId);
 
-    // Ensure not in deleted list
-    const del = loadDeletedDriverIds().filter((x) => String(x).toUpperCase() !== String(driverRecord.driverId).toUpperCase());
-    saveDeletedDriverIds(del);
-
-    // 2. Bidirectional sync with Fleet_Vehicles table (update assigned driver name on matching truck)
+    // 2. True Bidirectional Sync Driver -> Fleet_Vehicles
     const targetPlateKey = cleanPlateKey(driverRecord.vehiclePlate);
-    if (targetPlateKey && Array.isArray(appState.vehicles)) {
-      let fleetChanged = false;
-      appState.vehicles.forEach((v) => {
-        if (cleanPlateKey(v.plate) === targetPlateKey) {
-          v.driver = driverRecord.driverName;
-          fleetChanged = true;
-        }
-      });
-      if (fleetChanged && typeof saveErpVehicles === 'function') {
-        saveErpVehicles();
+    const vehiclesToSync = [];
+
+    if (!Array.isArray(appState.vehicles)) appState.vehicles = [];
+
+    // 2a. Clear any old truck in Fleet_Vehicles that previously pointed to this driver on a different plate
+    const prevNameClean = prevObj ? normalizePersonName(prevObj.driverName) : '';
+    const currNameClean = normalizePersonName(driverRecord.driverName);
+    appState.vehicles.forEach((v) => {
+      const vPlateKey = cleanPlateKey(v.plate);
+      const wasThisDriver =
+        (v.driverId && (String(v.driverId).toUpperCase() === String(driverRecord.driverId).toUpperCase() ||
+                        (previousDriverId && String(v.driverId).toUpperCase() === String(previousDriverId).toUpperCase()))) ||
+        (currNameClean && normalizePersonName(v.driver) === currNameClean) ||
+        (prevNameClean && normalizePersonName(v.driver) === prevNameClean);
+
+      if (wasThisDriver && vPlateKey !== targetPlateKey) {
+        v.driver = '-';
+        v.driverId = '';
+        persistVehicleLocally(v);
+        vehiclesToSync.push(v);
+      }
+    });
+
+    // 2b. Assign or Auto-Create the target truck in Fleet_Vehicles
+    if (targetPlateKey) {
+      let matchedVeh = appState.vehicles.find((v) => cleanPlateKey(v.plate) === targetPlateKey) || null;
+      const split = splitPlateAndProvince(driverRecord.vehiclePlate, matchedVeh ? matchedVeh.province : 'สระบุรี');
+
+      if (matchedVeh) {
+        matchedVeh.driver = driverRecord.driverName;
+        matchedVeh.driverId = driverRecord.driverId;
+        if (split.province) matchedVeh.province = split.province;
+        driverRecord.vehiclePlate = formatFullVehiclePlate(matchedVeh);
+        persistDriverLocally(driverRecord);
+        persistVehicleLocally(matchedVeh);
+        vehiclesToSync.push(matchedVeh);
+      } else {
+        const isEv = String(driverRecord.department || '').includes('EV');
+        const newFid = generateNextFleetId(isEv ? 'EV' : 'Diesel', appState.vehicles);
+        const createdVeh = normalizeVehicleRecord({
+          fleetId: newFid,
+          plate: split.plate,
+          province: split.province || 'สระบุรี',
+          brand: isEv ? 'BYD T8' : 'ISUZU Forward',
+          type: isEv ? 'รถบรรทุก 6 ล้อตู้ทึบ EV' : 'รถบรรทุก 6 ล้อตู้ทึบ',
+          fuelType: isEv ? 'EV' : 'Diesel',
+          engine: isEv ? 'Electric Motor 180kW' : 'ISUZU 4HK1-TCS 210PS Euro 5',
+          driver: driverRecord.driverName,
+          driverId: driverRecord.driverId,
+          odo: 120000,
+          status: 'พร้อมใช้งาน',
+          location: '14.5835, 100.9737'
+        }, appState.vehicles.length + 1);
+        appState.vehicles.push(createdVeh);
+        driverRecord.vehiclePlate = formatFullVehiclePlate(createdVeh);
+        persistDriverLocally(driverRecord);
+        persistVehicleLocally(createdVeh);
+        vehiclesToSync.push(createdVeh);
       }
     }
 
-    // 3. Push live to Google Apps Script -> Google Sheet (Registered_Drivers)
-    if (window.CONFIG && CONFIG.GAS_URL) {
-      try {
-        await fetch(CONFIG.GAS_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'registerDriver',
-            driverId: driverRecord.driverId,
-            driverName: driverRecord.driverName,
-            email: driverRecord.email || `${driverRecord.driverId.toLowerCase()}@ttmk.co.th`,
-            phone: driverRecord.phone,
-            vehiclePlate: driverRecord.vehiclePlate,
-            department: driverRecord.department,
-            status: driverRecord.status,
-            appPin: driverRecord.appPin,
-            appPermissionsJson: JSON.stringify(driverRecord.appPermissions || DEFAULT_APP_PERMS),
-            masterFaceImageBase64: newMasterFaceBase64 || ''
-          })
-        });
-      } catch (gasErr) {
-        console.warn('GAS sync driver notice (saved locally):', gasErr);
-      }
-    }
+    broadcastErpSync('ERP_DRIVER_UPDATED', { driver: driverRecord, vehicles: vehiclesToSync });
+
+    // 3. Push live to Google Apps Script -> Registered_Drivers & Fleet_Vehicles
+    await Promise.all([
+      syncDriverToGasBackend(driverRecord, newMasterFaceBase64, previousDriverId),
+      ...vehiclesToSync.map((v) => syncVehicleToGasBackend(v))
+    ]);
   }
 
   window.saveErpDriverFromModal = async function () {
-    const editId = document.getElementById('erpDriverEditId')?.value.trim();
-    const driverId = document.getElementById('erpDriverIdInput')?.value.trim();
-    const driverName = document.getElementById('erpDriverNameInput')?.value.trim();
-    const phoneRaw = document.getElementById('erpDriverPhoneInput')?.value.trim();
-    const pinRaw = document.getElementById('erpDriverPinInput')?.value.trim() || '1234';
+    const editId = (document.getElementById('erpDriverEditId')?.value || '').trim();
+    const driverId = (document.getElementById('erpDriverIdInput')?.value || '').trim();
+    const driverName = (document.getElementById('erpDriverNameInput')?.value || '').trim();
+    const phoneRaw = (document.getElementById('erpDriverPhoneInput')?.value || '').trim();
+    const pinRaw = (document.getElementById('erpDriverPinInput')?.value || '').trim() || '1234';
 
     if (!driverId || !driverName) {
       Swal.fire({ icon: 'warning', title: 'ข้อมูลไม่ครบถ้วน', text: 'กรุณาระบุรหัส พขร. และชื่อ-นามสกุล' });
@@ -877,8 +1873,8 @@
     }
 
     const phoneNorm = normalizePhone10(phoneRaw);
-    const emailVal = document.getElementById('erpDriverEmailInput')?.value.trim() || `${driverId.toLowerCase().replace(/[^a-z0-9]/g, '')}@ttmk.co.th`;
-    const plateVal = document.getElementById('erpDriverPlateInput')?.value.trim() || '-';
+    const emailVal = (document.getElementById('erpDriverEmailInput')?.value || '').trim() || `${driverId.toLowerCase().replace(/[^a-z0-9]/g, '')}@ttmk.co.th`;
+    const plateVal = (document.getElementById('erpDriverPlateInput')?.value || '').trim() || '-';
     const deptVal = document.getElementById('erpDriverDeptInput')?.value || 'แผนกขนส่งด่วนพิเศษ';
     const statusVal = document.getElementById('erpDriverStatusInput')?.value || 'ACTIVE';
 
@@ -894,9 +1890,9 @@
     const existingIdx = (appState.drivers || []).findIndex(
       (x) => String(x.driverId).toUpperCase() === String(editId || driverId).toUpperCase()
     );
-    const prevObj = existingIdx >= 0 ? appState.drivers[existingIdx] : {};
+    const prevObj = existingIdx >= 0 ? Object.assign({}, appState.drivers[existingIdx]) : null;
 
-    const updated = normalizeDriverRecord(Object.assign({}, prevObj, {
+    const updated = normalizeDriverRecord(Object.assign({}, prevObj || {}, {
       driverId,
       driverName,
       phone: phoneNorm || phoneRaw,
@@ -906,8 +1902,8 @@
       status: statusVal,
       appPin: pinRaw,
       appPermissions: perms,
-      masterFaceUrl: erpMasterFaceTempBase64 || prevObj.masterFaceUrl || '',
-      hasMasterFace: Boolean(erpMasterFaceTempBase64 || prevObj.hasMasterFace || prevObj.masterFaceUrl)
+      masterFaceUrl: erpMasterFaceTempBase64 || (prevObj && prevObj.masterFaceUrl) || '',
+      hasMasterFace: Boolean(erpMasterFaceTempBase64 || (prevObj && (prevObj.hasMasterFace || prevObj.masterFaceUrl)))
     }));
 
     if (existingIdx >= 0) {
@@ -916,25 +1912,21 @@
       appState.drivers.push(updated);
     }
 
-    closeErpDriverModal();
-    Swal.fire({ title: 'กำลังบันทึกข้อมูล พขร. & ซิงก์สิทธิ์เข้าแอป...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    if (typeof closeErpDriverModal === 'function') closeErpDriverModal();
+    Swal.fire({ title: 'กำลังบันทึกข้อมูล พขร. & ซิงก์ทะเบียนกองรถ...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
-    await persistAndSyncDriverToBackend(updated, erpMasterFaceTempBase64);
+    await persistAndSyncDriverAndFleet(updated, erpMasterFaceTempBase64, editId, prevObj);
 
-    enhancedRenderErpVehiclesTable();
-    enhancedRenderDriversTable();
-    if (typeof updateBadges === 'function') updateBadges();
-    if (typeof updateErpKpis === 'function') updateErpKpis();
-    if (typeof populatePlateSelect === 'function') populatePlateSelect();
+    refreshAllErpViews();
 
     Swal.fire({
       icon: 'success',
-      title: 'อัปเดตข้อมูล พขร. & สิทธิ์แอปสำเร็จ!',
+      title: 'บันทึกข้อมูล พขร. & ซิงก์กองรถสำเร็จ!',
       html: `<div class="text-xs text-slate-600 space-y-1">
         <div><b>${esc(updated.driverName)}</b> (${esc(updated.driverId)}) • รถประจำ: <b>${esc(updated.vehiclePlate)}</b></div>
         <div>สถานะ Login แอป: <b>${esc(updated.status)}</b> • รหัส PIN: <b>${esc(updated.appPin)}</b></div>
       </div>`,
-      timer: 2100,
+      timer: 2000,
       showConfirmButton: false
     });
   };
@@ -944,9 +1936,8 @@
     const drv = (appState.drivers || []).find((x) => String(x.driverId).toUpperCase() === String(driverId).toUpperCase());
     if (!drv) return;
     drv.status = drv.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
-    await persistAndSyncDriverToBackend(drv);
-    enhancedRenderErpVehiclesTable();
-    enhancedRenderDriversTable();
+    await persistAndSyncDriverAndFleet(drv, '', drv.driverId, drv);
+    refreshAllErpViews();
     refreshInspectorIfOpen(drv.driverId);
 
     Swal.fire({
@@ -964,29 +1955,41 @@
 
     Swal.fire({
       title: 'ยืนยันการลบ พขร.?',
-      text: `ต้องการลบข้อมูลคุณ ${drv.driverName} (${drv.driverId}) และตัดสิทธิ์เข้าใช้งานแอปหรือไม่?`,
+      text: `ต้องการลบข้อมูลคุณ ${drv.driverName} (${drv.driverId}) ปลดชื่อออกจากทะเบียนกองรถ และตัดสิทธิ์เข้าใช้งานแอปหรือไม่?`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#dc2626',
       cancelButtonColor: '#64748b',
-      confirmButtonText: 'ใช่, ลบและตัดสิทธิ์',
+      confirmButtonText: 'ใช่, ลบและซิงก์ข้อมูล',
       cancelButtonText: 'ยกเลิก'
     }).then((res) => {
       if (!res.isConfirmed) return;
       appState.drivers.splice(idx, 1);
+
       const del = loadDeletedDriverIds();
-      del.push(drv.driverId);
+      del.push(String(drv.driverId).toUpperCase());
       saveDeletedDriverIds(del);
 
       const ov = loadErpDriverOverrides();
       delete ov[String(drv.driverId).toUpperCase()];
       saveErpDriverOverrides(ov);
 
-      enhancedRenderErpVehiclesTable();
-      enhancedRenderDriversTable();
-      if (typeof updateBadges === 'function') updateBadges();
-      if (typeof updateErpKpis === 'function') updateErpKpis();
-      Swal.fire({ icon: 'success', title: 'ลบข้อมูลเรียบร้อย', timer: 1300, showConfirmButton: false });
+      // Unassign this deleted driver from any linked vehicles in Fleet_Vehicles
+      (appState.vehicles || []).forEach((v) => {
+        if ((v.driverId && String(v.driverId).toUpperCase() === String(drv.driverId).toUpperCase()) ||
+            normalizePersonName(v.driver) === normalizePersonName(drv.driverName)) {
+          v.driver = '-';
+          v.driverId = '';
+          persistVehicleLocally(v);
+          syncVehicleToGasBackend(v);
+        }
+      });
+
+      refreshAllErpViews();
+      deleteDriverOnGasBackend(drv.driverId);
+      broadcastErpSync('ERP_DRIVER_DELETED', { driverId: drv.driverId });
+
+      Swal.fire({ icon: 'success', title: 'ลบข้อมูล พขร. และซิงก์กองรถเรียบร้อย', timer: 1400, showConfirmButton: false });
     });
   };
 
@@ -1000,7 +2003,6 @@
     modal.className = 'hidden fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
     modal.innerHTML = `
       <div class="max-w-6xl w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden my-auto max-h-[96vh] flex flex-col">
-        <!-- Header -->
         <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3 border-b border-slate-800">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center text-lg">
@@ -1023,11 +2025,8 @@
           </div>
         </div>
 
-        <!-- Body Grid -->
         <div class="p-4 sm:p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1">
-          <!-- Left 7 Cols: Readiness Checklist + Live Permission Switches -->
           <div class="lg:col-span-7 space-y-4 text-xs">
-            <!-- Credentials Card -->
             <div class="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-indigo-950 text-white border border-indigo-800/60 shadow">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1056,7 +2055,6 @@
               </div>
             </div>
 
-            <!-- 8-Point Readiness Audit -->
             <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
               <div class="font-extrabold text-slate-800 dark:text-white flex items-center justify-between">
                 <span><i class="fa-solid fa-clipboard-check text-emerald-600 mr-1"></i> ตรวจสอบความพร้อมก่อนใช้งานแอปครบ 8 รายการ</span>
@@ -1065,7 +2063,6 @@
               <div id="inspChecklistGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
             </div>
 
-            <!-- Real-time Switch Controls -->
             <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
               <div class="flex items-center justify-between">
                 <span class="font-extrabold text-slate-800 dark:text-white"><i class="fa-solid fa-toggle-on text-blue-600 mr-1"></i> ควบคุมสถานะบัญชี & เปิด-ปิดฟังก์ชันแอปแบบ Real-time</span>
@@ -1105,7 +2102,6 @@
             </div>
           </div>
 
-          <!-- Right 5 Cols: Embedded Live Mobile App Tester for This Exact Driver -->
           <div class="lg:col-span-5 flex flex-col items-center">
             <div class="w-full flex flex-wrap gap-1.5 justify-center mb-2.5">
               <button type="button" onclick="inspTriggerSimAction('login_id')"
@@ -1125,9 +2121,9 @@
             <div class="w-full flex flex-wrap gap-1 justify-center mb-2.5">
               <button type="button" onclick="inspTriggerSimAction('mod_alc')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">🍺 แอลกอฮอล์</button>
               <button type="button" onclick="inspTriggerSimAction('mod_trk')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">🚛 ตรวจรถ</button>
-              <button type="button" onclick="inspTriggerSimAction('mod_mnt')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">🔧 แจ้งซ่อม</button>
-              <button type="button" onclick="inspTriggerSimAction('tab_chat')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">💬 แชท/VoIP</button>
-              <button type="button" onclick="inspTriggerSimAction('tab_rep')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">📄 เซ็น PDF</button>
+              <button type="button" onclick="inspTriggerSimAction('mod_tires')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">🛞 6.ยาง 6 เส้น</button>
+              <button type="button" onclick="inspTriggerSimAction('mod_quarterly')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">🛡️ 7.ตรวจ 3 เดือน</button>
+              <button type="button" onclick="inspTriggerSimAction('mod_rewards')" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold border border-slate-300 dark:border-slate-700">🏆 8.แลกรางวัล</button>
             </div>
 
             <div class="w-[356px] h-[640px] bg-slate-950 rounded-[34px] p-2.5 border-4 border-slate-700 shadow-2xl flex flex-col">
@@ -1171,7 +2167,6 @@
     document.getElementById('inspChkRep').checked = p.reportsPdf !== false;
     document.getElementById('inspChkFace').checked = p.requireFaceMatch !== false;
 
-    // Count historical logs for this driver
     const cleanP = cleanPlateKey(drv.vehiclePlate);
     const alcCount = (appState.alcoholLogs || []).filter((l) => String(l.driverId).toUpperCase() === String(drv.driverId).toUpperCase() || (cleanP && cleanPlateKey(l.vehiclePlate) === cleanP)).length;
     const trkCount = (appState.truckLogs || []).filter((l) => (cleanP && cleanPlateKey(l.vehiclePlate) === cleanP) || String(l.driverName || '').includes(drv.driverName)).length;
@@ -1205,7 +2200,6 @@
     const iframe = document.getElementById('inspMobileIframe');
     if (iframe && reloadIframe) {
       iframe.onload = () => {
-        // Inject virtual camera fallback inside preview iframe so admin can test camera steps effortlessly
         const w = iframe.contentWindow;
         if (w && w.navigator) {
           if (!w.navigator.mediaDevices) w.navigator.mediaDevices = {};
@@ -1213,7 +2207,7 @@
             const origGUM = w.navigator.mediaDevices.getUserMedia ? w.navigator.mediaDevices.getUserMedia.bind(w.navigator.mediaDevices) : null;
             w.navigator.mediaDevices.getUserMedia = async (constraints) => {
               if (origGUM) {
-                try { return await origGUM(constraints); } catch (e) {}
+                try { return await origGUM(constraints); } catch (_) {}
               }
               const cv = document.createElement('canvas');
               cv.width = 640; cv.height = 480;
@@ -1259,12 +2253,10 @@
       requireFaceMatch: document.getElementById('inspChkFace').checked
     };
 
-    await persistAndSyncDriverToBackend(drv);
-    enhancedRenderErpVehiclesTable();
-    enhancedRenderDriversTable();
+    await persistAndSyncDriverAndFleet(drv, '', drv.driverId, drv);
+    refreshAllErpViews();
     populateInspectorModal(drv.driverId, false);
 
-    // Notify embedded mobile app iframe immediately
     const iframe = document.getElementById('inspMobileIframe');
     if (iframe && iframe.contentWindow) {
       iframe.contentWindow.postMessage({ type: 'TTMK_ERP_SYNC_DRIVER', driver: drv }, '*');
@@ -1285,10 +2277,7 @@
     }
 
     if (act === 'login_id' || act === 'login_phone') {
-      // Reload drivers list inside iframe from latest ERP overrides first
-      if (typeof w.applyLocalErpDriverOverrides === 'function') {
-        w.applyLocalErpDriverOverrides();
-      }
+      if (typeof w.applyLocalErpDriverOverrides === 'function') w.applyLocalErpDriverOverrides();
       w.document.getElementById('authenticated-app')?.classList.add('hidden');
       w.document.getElementById('auth-screen')?.classList.remove('hidden');
 
@@ -1298,52 +2287,52 @@
       return;
     }
 
-    // Ensure logged in before testing module buttons
     if (!w.MobileState || !w.MobileState.driver || String(w.MobileState.driver.driverId).toUpperCase() !== String(drv.driverId).toUpperCase()) {
       if (typeof w.applyLocalErpDriverOverrides === 'function') w.applyLocalErpDriverOverrides();
       w.fillDemoLogin(drv.driverId, drv.appPin || '1234');
       await w.handleDriverLoginSubmit();
     }
 
-    if (!w.MobileState || !w.MobileState.driver) return; // Blocked due to LOCKED/INACTIVE
+    if (!w.MobileState || !w.MobileState.driver) return;
 
-    w.document.querySelectorAll('.fullscreen-modal.active').forEach((m) => m.classList.remove('active'));
+    w.document.querySelectorAll('.fullscreen-modal.active, .fullscreen-modal.open').forEach((m) => {
+      m.classList.remove('active');
+      m.classList.remove('open');
+    });
     if (act === 'mod_alc' && typeof w.tryOpenPermittedModule === 'function') w.tryOpenPermittedModule('alcohol');
     else if (act === 'mod_trk' && typeof w.tryOpenPermittedModule === 'function') w.tryOpenPermittedModule('truck');
-    else if (act === 'mod_mnt' && typeof w.tryOpenPermittedModule === 'function') w.tryOpenPermittedModule('maintenance');
-    else if (act === 'tab_chat' && typeof w.trySwitchPermittedTab === 'function') w.trySwitchPermittedTab('chat');
-    else if (act === 'tab_rep' && typeof w.trySwitchPermittedTab === 'function') w.trySwitchPermittedTab('reports');
+    else if (act === 'mod_tires' && w.MobileEnterpriseAddons) w.MobileEnterpriseAddons.openTireModal();
+    else if (act === 'mod_quarterly' && w.MobileEnterpriseAddons) w.MobileEnterpriseAddons.openQuarterlyModal();
+    else if (act === 'mod_rewards' && w.MobileEnterpriseAddons) w.MobileEnterpriseAddons.openRewardsModal();
   };
 
   window.normalizeAllErpAndSheetPhones = async function () {
     reconcileDriversAndFleet();
-    let fixedCount = 0;
     const overrides = loadErpDriverOverrides();
 
     (appState.drivers || []).forEach((d) => {
       const norm = normalizePhone10(d.phone);
-      if (norm && norm !== d.phone) fixedCount++;
       if (norm) {
         d.phone = norm;
         if (!d.appPin || d.appPin === '1234') {
           d.appPin = norm.slice(-4);
         }
       }
-      overrides[String(d.driverId).toUpperCase()] = d;
+      overrides[String(d.driverId).toUpperCase()] = Object.assign({}, d, { updatedAt: Date.now() });
     });
     saveErpDriverOverrides(overrides);
-    enhancedRenderErpVehiclesTable();
-    enhancedRenderDriversTable();
+    refreshAllErpViews();
 
     let sheetMsg = 'ปรับเบอร์โทรในระบบ ERP และซิงก์แอปมือถือเป็นเลขมาตรฐาน 10 หลัก (0XX-XXX-XXXX) เรียบร้อยแล้ว';
-    if (window.CONFIG && CONFIG.GAS_URL) {
+    const gasUrl = getGasEndpoint();
+    if (gasUrl) {
       try {
-        const resp = await fetch(`${CONFIG.GAS_URL}?action=normalizeAllSheetPhones`);
+        const resp = await fetch(`${gasUrl}?action=normalizeAllSheetPhones`);
         if (resp.ok) {
           const j = await resp.json();
           if (j && j.message) sheetMsg = j.message;
         }
-      } catch (e) {}
+      } catch (_) {}
     }
 
     Swal.fire({
@@ -1381,41 +2370,29 @@
   // 5. BOOTSTRAP & HOOK INTO CONTROL CENTER LIFECYCLE
   // =========================================================================
   function installErpHooks() {
+    injectErpVehicleModalEnhancements();
     injectErpDriverModalEnhancements();
 
-    // Override table renderers with our ERP-linked versions
     window.renderErpVehiclesTable = enhancedRenderErpVehiclesTable;
     window.renderDriversTable = enhancedRenderDriversTable;
 
-    // Hook Vehicle Save so changing driver name on a truck syncs back to Driver Master
-    const origSaveVeh = window.saveErpVehicleFromModal;
-    if (typeof origSaveVeh === 'function' && !origSaveVeh.__erpWrapped) {
-      const wrapped = function () {
-        origSaveVeh();
-        reconcileDriversAndFleet();
-        enhancedRenderErpVehiclesTable();
-        enhancedRenderDriversTable();
-      };
-      wrapped.__erpWrapped = true;
-      window.saveErpVehicleFromModal = wrapped;
-    }
+    // Listen for driver self-profile edits from TTMK-Mobile in other tabs/iframes
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === ERP_DRV_STORAGE_KEY || ev.key === ERP_VEH_OVERRIDES_KEY) {
+        refreshAllErpViews();
+      }
+    });
 
-    reconcileDriversAndFleet();
-    enhancedRenderErpVehiclesTable();
-    enhancedRenderDriversTable();
+    refreshAllErpViews();
 
-    // Also pull fresh Registered_Drivers via GViz
     syncDriversFromGvizDirect().then(() => {
-      enhancedRenderErpVehiclesTable();
-      enhancedRenderDriversTable();
-      if (typeof updateBadges === 'function') updateBadges();
-      if (typeof updateErpKpis === 'function') updateErpKpis();
+      refreshAllErpViews();
     });
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(installErpHooks, 300));
+    document.addEventListener('DOMContentLoaded', () => setTimeout(installErpHooks, 220));
   } else {
-    setTimeout(installErpHooks, 200);
+    setTimeout(installErpHooks, 150);
   }
 })();

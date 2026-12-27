@@ -1,9 +1,9 @@
 {
-  "version": "2.5.0",
-  "versionCode": 27,
+  "version": "2.5.1",
+  "versionCode": 28,
   "mandatory": false,
-  "publishedAt": "2026-12-26T14:40:00+07:00",
-  "notes": "เพิ่มระบบ RBAC & ตั้งค่าสิทธิ์ผู้ใช้งาน (DRIVER / SUPERVISOR / ADMIN) + Unified GAS Gateway & PDPA Vault + ยาง 6 เส้น + ตรวจอุปกรณ์ 90 วัน + คะแนนสะสมแลกรางวัล + อัปเดตแอปผ่าน OTA โดยไม่ต้องลง APK ใหม่",
+  "publishedAt": "2026-12-26T19:45:00+07:00",
+  "notes": "v2.5.1: แก้ไขเมนู 6, 7, 8 บนแอปและเว็บแอปให้กดเปิดใช้งานได้ครบ 100% + ซิงก์ข้อมูล ERP ทะเบียนกองรถ ↔ ทะเบียนพนักงานแบบ 2 ทางอัตโนมัติและบันทึกถาวรไม่ถูกรีเซ็ต + รวม google_apps_script.gs และ Alcohol/Code.gs เท่ากัน 100%",
   "apkUrl": "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
   "otaBaseUrl": "https://closec16522.github.io/TTMK-Control-Center"
 }

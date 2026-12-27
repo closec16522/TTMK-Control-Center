@@ -496,7 +496,8 @@ body[data-theme="night"] .bottom-nav-btn.active {
   overflow-y: auto;
 }
 
-.fullscreen-modal.active {
+.fullscreen-modal.active,
+.fullscreen-modal.open {
   display: flex;
 }
 

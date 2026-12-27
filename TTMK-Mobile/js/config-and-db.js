@@ -6,7 +6,7 @@
  */
 
 const TTMK_CONFIG = {
-  APP_VERSION: '2.5.0',
+  APP_VERSION: '2.5.1',
   COMPANY_NAME: 'หจก. ทั่วไทยขนส่งมงคล',
   COMPANY_SUB: 'TTMK Logistics & TSM Safety Enterprise',
   SPREADSHEET_ID: '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y',
@@ -593,6 +593,27 @@ function applyLocalErpDriverOverrides() {
     });
 
     MobileState.driversList = Array.from(byId.values());
+
+    // Also sync TTMK_FLEET with latest ERP Fleet_Vehicles master data so mobile dropdowns match Control Center 100%
+    const rawErpVeh = localStorage.getItem('TTMK_ERP_VEHICLES');
+    if (rawErpVeh && Array.isArray(TTMK_FLEET)) {
+      const erpVehicles = JSON.parse(rawErpVeh);
+      if (Array.isArray(erpVehicles) && erpVehicles.length > 0) {
+        const mappedFleet = erpVehicles.map((v) => {
+          const fullPlate = v.province ? `${v.plate} ${v.province}`.trim() : String(v.plate || '').trim();
+          const isEv = v.fuelType === 'EV' || String(v.type || '').includes('EV');
+          return {
+            plate: fullPlate,
+            fuel: isEv ? 'EV' : 'ICE',
+            brand: v.brand || (isEv ? 'BYD / NEX EV' : 'ISUZU / HINO'),
+            body: v.type || (isEv ? 'รถบรรทุก 6 ล้อ (EV 100%)' : 'รถบรรทุก 6 ล้อ (ดีเซล)')
+          };
+        }).filter((f) => f.plate && f.plate !== '-');
+        if (mappedFleet.length > 0) {
+          TTMK_FLEET.splice(0, TTMK_FLEET.length, ...mappedFleet);
+        }
+      }
+    }
   } catch (e) {}
 }
 

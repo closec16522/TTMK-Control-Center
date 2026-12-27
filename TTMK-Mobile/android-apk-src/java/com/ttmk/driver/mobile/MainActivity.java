@@ -51,10 +51,13 @@ public class MainActivity extends Activity {
         "sw.js",
         "version.json",
         "css/app.css",
+        "js/ttmk-telemetry-pr.js",
+        "js/ttmk-rbac-updater.js",
         "js/config-and-db.js",
         "js/modules-wizard.js",
         "js/reports-chat-voip.js",
         "js/driver-history-docs-ebook.js",
+        "js/mobile-enterprise-addons.js",
         "js/app-main.js"
     };
 

@@ -1,9 +1,9 @@
 {
-  "version": "2.5.0",
-  "versionCode": 27,
-  "mandatory": false,
-  "publishedAt": "26/12/2026 14:40",
-  "notes": "v2.5.0: เพิ่มระบบ RBAC ตรวจสิทธิ์ + คะแนนสะสมแลกรางวัล (+1/+1/+10) + บันทึกยาง 6 เส้น & สลับยาง + ตรวจอุปกรณ์ติดรถรอบ 3 เดือน + อัปเดต Bundle สดผ่าน Service Worker โดยไม่ต้องติดตั้ง APK ซ้ำ",
-  "apkUrl": "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
-  "otaBaseUrl": "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile"
+    "version":  "2.5.1",
+    "versionCode":  28,
+    "mandatory":  false,
+    "publishedAt":  "26/12/2026 19:56",
+    "notes":  "v2.5.1: แก้ไขเมนู 6 ยาง 6 เส้น, เมนู 7 ตรวจอุปกรณ์ติดรถ 3 เดือน และเมนู 8 คะแนนสะสมแลกรางวัล ให้เปิดใช้งานและถ่ายภาพสดได้ทั้ง Android App และ WebApp + ซิงก์ ERP กองรถ ↔ พขร. ครบ 100%",
+    "apkUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
+    "otaBaseUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile"
 }

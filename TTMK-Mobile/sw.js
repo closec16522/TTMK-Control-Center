@@ -2,14 +2,14 @@
  * TTMK Mobile - Driver Edition Service Worker (PWA & Hybrid APK OTA Bundle Updater)
  * หจก. ทั่วไทยขนส่งมงคล — Supports SKIP_WAITING In-App Update without reinstalling APK
  */
-const CACHE_NAME = 'ttmk-driver-mobile-v2.5.0';
+const CACHE_NAME = 'ttmk-driver-mobile-v2.5.1';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './css/app.css',
-  '../ttmk-telemetry-pr.js',
-  '../ttmk-rbac-updater.js',
+  './js/ttmk-telemetry-pr.js',
+  './js/ttmk-rbac-updater.js',
   './js/config-and-db.js',
   './js/modules-wizard.js',
   './js/reports-chat-voip.js',

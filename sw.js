@@ -2,10 +2,11 @@
  * TTMK Control Center — Root Service Worker (Zero-Reinstall OTA Bundle Updater)
  * Supports SKIP_WAITING message for 1-click live bundle hot-reload
  */
-const CACHE_NAME = 'ttmk-control-center-v2.5.0';
+const CACHE_NAME = 'ttmk-control-center-v2.5.1';
 const CORE_SHELL = [
   './',
   './index.html',
+  './erp_driver_app_control.js',
   './ttmk-telemetry-pr.js',
   './ttmk-rbac-updater.js',
   './enterprise_fleet_ops.js',

@@ -37,6 +37,9 @@ if ($cfgContent -match "APP_VERSION:\s*'([^']+)'") {
     }
 }
 
+Copy-Item "c:\TTMK\ttmk-telemetry-pr.js" "c:\TTMK\TTMK-Mobile\js\ttmk-telemetry-pr.js" -Force
+Copy-Item "c:\TTMK\ttmk-rbac-updater.js" "c:\TTMK\TTMK-Mobile\js\ttmk-rbac-updater.js" -Force
+
 Copy-Item "c:\TTMK\TTMK-Mobile\index.html" "$buildDir\assets\www\"
 Copy-Item "c:\TTMK\TTMK-Mobile\manifest.json" "$buildDir\assets\www\"
 Copy-Item "c:\TTMK\TTMK-Mobile\sw.js" "$buildDir\assets\www\"
