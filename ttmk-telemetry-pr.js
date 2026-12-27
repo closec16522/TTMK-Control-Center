@@ -112,20 +112,61 @@
   }
 
   // ==========================================================================
-  // 1. CLIENT ERROR TELEMETRY & PR APPROVAL GATE
+  // 1. CLIENT ERROR TELEMETRY, CONTINUOUS CLOUD BUG PULLER & PR APPROVAL GATE
   // ==========================================================================
   const TTMK_TELEMETRY = (() => {
     const STORAGE_KEY = 'TTMK_ERROR_QUEUE_V1';
     const HISTORY_KEY = 'TTMK_ERROR_HISTORY_V1';
+    const LAST_PULL_KEY = 'TTMK_BUG_LAST_PULL_ISO_V1';
     const PR_KEY = 'TTMK_PR_QUEUE_V1';
     const PR_AUDIT_KEY = 'TTMK_PR_AUDIT_LOG_V1';
+    const DEFAULT_GAS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
+    const DEFAULT_SHEET_ID = '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y';
+
+    const recentDedupMap = {};
+    let autoPullTimer = null;
+
+    function isBrowserRuntime() {
+      return Boolean(
+        root &&
+        typeof root.document !== 'undefined' &&
+        root.location &&
+        /^https?:|^file:|^capacitor:|^content:/i.test(String(root.location.href || ''))
+      );
+    }
 
     function resolveEndpoint() {
-      return (
-        (root && root.TTMK_CONFIG && root.TTMK_CONFIG.TELEMETRY_ENDPOINT) ||
+      const explicit =
+        (root && root.TTMK_CONFIG && (root.TTMK_CONFIG.TELEMETRY_ENDPOINT || root.TTMK_CONFIG.GAS_ALCOHOL_URL || root.TTMK_CONFIG.GAS_URL)) ||
+        (root && root.CONFIG && (root.CONFIG.TELEMETRY_ENDPOINT || root.CONFIG.GAS_URL || root.CONFIG.GAS_ALCOHOL_URL)) ||
         storage.getItem('TTMK_TELEMETRY_ENDPOINT') ||
-        ''
+        '';
+      if (explicit) return explicit;
+      return isBrowserRuntime() ? DEFAULT_GAS_ENDPOINT : '';
+    }
+
+    function resolveSheetId() {
+      return (
+        (root && root.TTMK_CONFIG && root.TTMK_CONFIG.SHEET_ID) ||
+        (root && root.CONFIG && root.CONFIG.SHEET_ID) ||
+        storage.getItem('TTMK_SHEET_ID') ||
+        DEFAULT_SHEET_ID
       );
+    }
+
+    function detectPlatformTag() {
+      const ua = String((root && root.navigator && root.navigator.userAgent) || '');
+      const href = String((root && root.location && root.location.href) || '');
+      if (/; wv\)|TTMKAndroidBridge|Version\/\d+\.\d+ Chrome\//i.test(ua) && /Android/i.test(ua)) {
+        return 'ANDROID_APK';
+      }
+      if (/TTMK-Mobile\/simulator\.html/i.test(href)) return 'PHONE_SIMULATOR';
+      if (/TTMK-Mobile/i.test(href)) return 'MOBILE_WEBAPP';
+      if (/\/Alcohol\//i.test(href)) return 'SUBAPP_ALCOHOL';
+      if (/\/CheckTruck\//i.test(href)) return 'SUBAPP_CHECKTRUCK';
+      if (/\/maintenance\//i.test(href)) return 'SUBAPP_MAINTENANCE';
+      if (isBrowserRuntime()) return 'CONTROL_CENTER_WEB';
+      return 'NODE_TEST';
     }
 
     function loadQueue(key) {
@@ -137,7 +178,7 @@
       }
     }
 
-    function saveQueue(key, arr, maxItems = 200) {
+    function saveQueue(key, arr, maxItems = 300) {
       const list = Array.isArray(arr) ? arr.slice(-maxItems) : [];
       storage.setItem(key, JSON.stringify(list));
     }
@@ -167,6 +208,15 @@
       return { flushed: 0, remaining: queue.length, skipped: false };
     }
 
+    function shouldThrottleDuplicate(sigKey, windowMs = 8000) {
+      const now = Date.now();
+      if (recentDedupMap[sigKey] && now - recentDedupMap[sigKey] < windowMs) {
+        return true;
+      }
+      recentDedupMap[sigKey] = now;
+      return false;
+    }
+
     function recordError(type, detail = {}) {
       const cleanDetail = {};
       Object.keys(detail || {}).forEach((k) => {
@@ -174,28 +224,263 @@
         cleanDetail[k] = typeof val === 'string' ? sanitizePdpaString(val) : val;
       });
 
+      const errType = String(type || 'RUNTIME_ERROR');
+      if (detail && detail.__dedupKey && shouldThrottleDuplicate(`${errType}:${detail.__dedupKey}`)) {
+        return null;
+      }
+      delete cleanDetail.__dedupKey;
+
       const entry = {
-        id: `ERR-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-        type: String(type || 'RUNTIME_ERROR'),
-        url: sanitizePdpaString((root && root.location && root.location.href) || 'node://test'),
-        userAgent: (root && root.navigator && root.navigator.userAgent) || 'NodeTestRunner',
-        driverId: storage.getItem('TTMK_DRIVER_ID') || 'UNKNOWN',
-        timestamp: new Date().toISOString(),
+        id: cleanDetail.id || `ERR-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        type: errType,
+        platform: cleanDetail.platform || detectPlatformTag(),
+        url: cleanDetail.url || sanitizePdpaString((root && root.location && root.location.href) || 'node://test'),
+        userAgent: cleanDetail.userAgent || (root && root.navigator && root.navigator.userAgent) || 'NodeTestRunner',
+        driverId: cleanDetail.driverId || storage.getItem('TTMK_DRIVER_ID') || 'UNKNOWN',
+        timestamp: cleanDetail.timestamp || new Date().toISOString(),
+        sourceOrigin: cleanDetail.sourceOrigin || 'LOCAL_CAPTURE',
         ...cleanDetail
       };
 
-      const queue = loadQueue(STORAGE_KEY);
-      queue.push(entry);
-      saveQueue(STORAGE_KEY, queue, 200);
-
-      // Keep local browsable archive for Admin Bug Inspector UI even after cloud flush
       const history = loadQueue(HISTORY_KEY);
+      if (history.some((h) => h && h.id === entry.id)) {
+        return entry;
+      }
+
+      if (!entry.skipCloudQueue) {
+        const queue = loadQueue(STORAGE_KEY);
+        queue.push(entry);
+        saveQueue(STORAGE_KEY, queue, 250);
+      }
+
       history.push(entry);
-      saveQueue(HISTORY_KEY, history, 250);
+      saveQueue(HISTORY_KEY, history, 350);
 
       notifyCrossTab('bug_recorded', entry);
-      flushErrors();
+      if (!entry.skipCloudQueue) {
+        flushErrors();
+      }
       return entry;
+    }
+
+    /**
+     * บันทึกปัญหาที่ผู้ใช้พบระหว่างใช้งานจริง (User-Reported / Caught UX Problem)
+     */
+    function reportUserIssue({
+      category = 'USER_BUG_REPORT',
+      moduleName = '',
+      message = '',
+      severity = 'MEDIUM',
+      stepsOrContext = '',
+      driverId = ''
+    } = {}) {
+      const viewport = (root && root.innerWidth && root.innerHeight)
+        ? `${root.innerWidth}x${root.innerHeight}`
+        : '';
+      return recordError(String(category || 'USER_BUG_REPORT').toUpperCase(), {
+        moduleName: String(moduleName || detectPlatformTag()),
+        severity: String(severity || 'MEDIUM').toUpperCase(),
+        driverId: driverId || storage.getItem('TTMK_DRIVER_ID') || 'USER_REPORT',
+        viewport,
+        message: `[${moduleName || detectPlatformTag()}] ${message}${stepsOrContext ? ' | บริบท: ' + stepsOrContext : ''}`
+      });
+    }
+
+    function parseGvizBugRows(rawText) {
+      const text = String(rawText || '');
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start === -1 || end <= start) return [];
+      const json = JSON.parse(text.slice(start, end + 1));
+      const rows = (json && json.table && json.table.rows) || [];
+      const out = [];
+      rows.forEach((r) => {
+        const c = (r && r.c) || [];
+        const cell = (idx) => (c[idx] && c[idx].v !== null && c[idx].v !== undefined ? String(c[idx].v) : '');
+        const id = cell(0).trim();
+        if (!id || id === 'Error_ID') return;
+        out.push({
+          id,
+          timestamp: cell(1) || new Date().toISOString(),
+          type: cell(2) || 'CLOUD_BUG_LOG',
+          url: sanitizePdpaString(cell(3) || ''),
+          driverId: cell(4) || 'UNKNOWN',
+          message: sanitizePdpaString(cell(5) || ''),
+          source: cell(6) || '',
+          lineCol: cell(7) || '',
+          userAgent: cell(8) || '',
+          resolutionStatus: cell(9) || 'OPEN',
+          sourceOrigin: 'CLOUD_BUG_LOGS'
+        });
+      });
+      return out;
+    }
+
+    /**
+     * ดึงข้อมูล Bug_Logs จาก Google Sheets / GAS อย่างต่อเนื่องเพื่อรวบรวมปัญหาจากทุกเครื่อง
+     */
+    async function pullRemoteBugLogs(options = {}) {
+      const endpoint = options.endpoint || resolveEndpoint();
+      const sheetId = options.sheetId || resolveSheetId();
+      const limit = Number(options.limit) || 150;
+      const online = root && root.navigator ? root.navigator.onLine !== false : true;
+      if (!online || typeof fetch !== 'function' || (!endpoint && !options.gvizUrl)) {
+        return { pulled: 0, added: 0, total: loadQueue(HISTORY_KEY).length, skipped: true };
+      }
+
+      let remoteLogs = [];
+      let pullSource = 'NONE';
+
+      // 1) Primary: Unified GAS ?action=listBugLogs
+      if (endpoint) {
+        try {
+          const sep = endpoint.includes('?') ? '&' : '?';
+          const res = await fetch(`${endpoint}${sep}action=listBugLogs&limit=${limit}&t=${Date.now()}`, {
+            method: 'GET',
+            __ttmkSkipTelemetry: true
+          });
+          if (res && res.ok) {
+            const data = await res.json();
+            if (data && Array.isArray(data.logs)) {
+              remoteLogs = data.logs;
+              pullSource = 'GAS_API';
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 2) Fallback: Operational Sheet Bug_Logs via GViz JSON
+      if (!remoteLogs.length && (options.gvizUrl || (sheetId && isBrowserRuntime()))) {
+        try {
+          const gvizUrl = options.gvizUrl ||
+            `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json&sheet=Bug_Logs&t=${Date.now()}`;
+          const resGviz = await fetch(gvizUrl, { method: 'GET', __ttmkSkipTelemetry: true });
+          if (resGviz && resGviz.ok) {
+            const txt = await resGviz.text();
+            remoteLogs = parseGvizBugRows(txt);
+            pullSource = 'GVIZ_SHEET';
+          }
+        } catch (_) {}
+      }
+
+      const history = loadQueue(HISTORY_KEY);
+      const existingIds = new Set(history.map((item) => item && item.id).filter(Boolean));
+      let added = 0;
+
+      remoteLogs.forEach((raw) => {
+        if (!raw) return;
+        const id = String(raw.id || raw.Error_ID || '').trim();
+        if (!id || existingIds.has(id)) return;
+        existingIds.add(id);
+        history.push({
+          id,
+          timestamp: raw.timestamp || raw.Timestamp_ISO || new Date().toISOString(),
+          type: String(raw.type || raw.Error_Type || 'REMOTE_ERROR'),
+          url: sanitizePdpaString(raw.url || raw.Module_URL || ''),
+          driverId: sanitizePdpaString(raw.driverId || raw.Driver_ID || 'UNKNOWN'),
+          message: sanitizePdpaString(raw.message || raw.Message || ''),
+          source: sanitizePdpaString(raw.source || raw.Source_File || ''),
+          userAgent: sanitizePdpaString(raw.userAgent || raw.User_Agent || ''),
+          resolutionStatus: raw.resolutionStatus || raw.Resolution_Status || 'OPEN',
+          sourceOrigin: 'CLOUD_BUG_LOGS'
+        });
+        added++;
+      });
+
+      history.sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
+      saveQueue(HISTORY_KEY, history, 350);
+
+      const pulledAt = new Date().toISOString();
+      storage.setItem(LAST_PULL_KEY, pulledAt);
+      notifyCrossTab('telemetry_pulled', { pulled: remoteLogs.length, added, total: history.length, pullSource, pulledAt });
+      return { pulled: remoteLogs.length, added, total: history.length, pullSource, pulledAt, skipped: false };
+    }
+
+    function getLastPullTimestamp() {
+      return storage.getItem(LAST_PULL_KEY) || '';
+    }
+
+    function startAutoPullLoop(intervalMs = 45000) {
+      if (!isBrowserRuntime()) return;
+      if (autoPullTimer) clearInterval(autoPullTimer);
+      setTimeout(() => {
+        flushErrors();
+        pullRemoteBugLogs();
+      }, 1500);
+      autoPullTimer = setInterval(() => {
+        flushErrors();
+        pullRemoteBugLogs();
+      }, Math.max(15000, Number(intervalMs) || 45000));
+    }
+
+    function stopAutoPullLoop() {
+      if (autoPullTimer) {
+        clearInterval(autoPullTimer);
+        autoPullTimer = null;
+      }
+    }
+
+    async function openUserIssueModal(defaultModule) {
+      const mod = defaultModule || detectPlatformTag();
+      if (root && root.Swal && typeof root.Swal.fire === 'function') {
+        const { isConfirmed, value } = await root.Swal.fire({
+          title: '🐞 แจ้งปัญหาการใช้งาน (Bug Report)',
+          html: `
+            <div style="text-align:left; font-size:0.85rem; display:grid; gap:0.55rem;">
+              <div>
+                <label style="font-weight:700; display:block; margin-bottom:0.2rem;">หมวดหมู่ปัญหาที่พบ</label>
+                <select id="ttmkBugCatSelect" style="width:100%; padding:0.5rem; border-radius:0.5rem; border:1px solid #cbd5e1;">
+                  <option value="USER_UI_ISSUE">หน้าจอแสดงผลผิดปกติ / ปุ่มกดไม่ได้ / ขอบล้น</option>
+                  <option value="CAMERA_DEVICE_ISSUE">กล้องถ่ายรูป / สแกนใบหน้าไม่ทำงาน</option>
+                  <option value="DATA_SYNC_ISSUE">บันทึกข้อมูลไม่สำเร็จ / ข้อมูลไม่ซิงก์</option>
+                  <option value="ANDROID_APP_ISSUE">ปัญหาบนแอป Android (ปุ่มย้อนกลับ / อัปเดตแอป)</option>
+                  <option value="OTHER_USER_ISSUE">ปัญหาอื่นๆ</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-weight:700; display:block; margin-bottom:0.2rem;">รายละเอียดอาการที่พบ *</label>
+                <textarea id="ttmkBugMsgInput" rows="3" placeholder="ระบุหน้าเมนูและปัญหาที่พบ ระบบจะแนบข้อมูลอุปกรณ์และซิงก์เข้า Bug_Logs อัตโนมัติ..."
+                  style="width:100%; padding:0.55rem; border-radius:0.5rem; border:1px solid #cbd5e1;"></textarea>
+              </div>
+            </div>
+          `,
+          showCancelButton: true,
+          confirmButtonColor: '#e11d48',
+          confirmButtonText: 'ส่ง Bug Report เข้าศูนย์ควบคุม',
+          cancelButtonText: 'ยกเลิก',
+          preConfirm: () => {
+            const cat = root.document.getElementById('ttmkBugCatSelect')?.value || 'USER_BUG_REPORT';
+            const msg = (root.document.getElementById('ttmkBugMsgInput')?.value || '').trim();
+            if (!msg) {
+              root.Swal.showValidationMessage('กรุณาระบุรายละเอียดปัญหาที่พบ');
+              return false;
+            }
+            return { cat, msg };
+          }
+        });
+        if (!isConfirmed || !value) return null;
+        const entry = reportUserIssue({
+          category: value.cat,
+          moduleName: mod,
+          message: value.msg,
+          severity: 'HIGH'
+        });
+        await root.Swal.fire({
+          icon: 'success',
+          title: 'บันทึก Bug Report เรียบร้อยแล้ว',
+          text: `รหัสอ้างอิง ${entry ? entry.id : ''} ถูกเก็บเข้าคิวและส่งซิงก์ไปยังชีต Bug_Logs แล้ว`,
+          timer: 2000,
+          showConfirmButton: false
+        });
+        return entry;
+      }
+      if (root && typeof root.prompt === 'function') {
+        const msg = root.prompt('ระบุปัญหาที่พบเพื่อส่งเข้า Bug_Logs:');
+        if (msg && msg.trim()) {
+          return reportUserIssue({ category: 'USER_BUG_REPORT', moduleName: mod, message: msg.trim() });
+        }
+      }
+      return null;
     }
 
     // Monitored Fetch wrapper for GAS timeouts & HTTP failures
@@ -238,26 +523,87 @@
       if (hooksInstalled || !root || typeof root.addEventListener !== 'function') return;
       hooksInstalled = true;
 
+      // 1) Uncaught JS Errors + Capture-phase Broken Resource/Asset Detection (IMG / SCRIPT / LINK)
       root.addEventListener('error', (e) => {
         if (!e) return;
+        const target = e.target || e.srcElement;
+        if (target && target !== root && target.tagName) {
+          const tag = String(target.tagName).toUpperCase();
+          const resUrl = target.currentSrc || target.src || target.href || '';
+          if ((tag === 'IMG' || tag === 'SCRIPT' || tag === 'LINK') && resUrl && !/^data:/i.test(resUrl)) {
+            recordError('RESOURCE_LOAD_ERROR', {
+              message: `โหลดไฟล์ ${tag} ไม่สำเร็จ: ${resUrl}`,
+              source: resUrl,
+              __dedupKey: `${tag}:${resUrl}`
+            });
+          }
+          return;
+        }
         recordError('WINDOW_ERROR', {
           message: e.message || 'Uncaught window error',
           source: e.filename || '',
           line: e.lineno || 0,
-          col: e.colno || 0
+          col: e.colno || 0,
+          __dedupKey: `${e.filename || ''}:${e.lineno || 0}:${e.message || ''}`
         });
-      });
+      }, true);
 
+      // 2) Unhandled Promise Rejections (including Camera NotAllowedError / NotReadableError)
       root.addEventListener('unhandledrejection', (e) => {
         const reason = e && e.reason;
-        recordError('PROMISE_REJECTION', {
-          message: String((reason && reason.message) || reason || 'Unhandled promise rejection')
+        const msg = String((reason && reason.message) || reason || 'Unhandled promise rejection');
+        const errName = String((reason && reason.name) || '');
+        const isCamera = /NotAllowedError|NotReadableError|OverconstrainedError|NotFoundError|getUserMedia/i.test(`${errName} ${msg}`);
+        recordError(isCamera ? 'CAMERA_DEVICE_ERROR' : 'PROMISE_REJECTION', {
+          message: errName && !msg.includes(errName) ? `${errName}: ${msg}` : msg,
+          __dedupKey: msg.slice(0, 120)
         });
       });
 
+      // 3) Safe Console Error Interceptor for Caught Errors Logged by App Modules
+      if (isBrowserRuntime() && root.console && typeof root.console.error === 'function' && !root.console.error.__ttmkHooked) {
+        const origConsoleError = root.console.error.bind(root.console);
+        let inConsoleHook = false;
+        const wrappedConsoleError = function (...args) {
+          origConsoleError(...args);
+          if (inConsoleHook) return;
+          try {
+            inConsoleHook = true;
+            const joined = args.map((a) => {
+              if (a instanceof Error) return `${a.name}: ${a.message}`;
+              if (typeof a === 'object' && a !== null) {
+                try { return JSON.stringify(a); } catch (_) { return String(a); }
+              }
+              return String(a);
+            }).join(' ').trim();
+            if (!joined || /Permissions policy violation|Grammarly/i.test(joined)) return;
+            const isCam = /NotAllowedError|NotReadableError|camera|getUserMedia/i.test(joined);
+            recordError(isCam ? 'CAMERA_DEVICE_ERROR' : 'CONSOLE_ERROR', {
+              message: joined.slice(0, 500),
+              __dedupKey: joined.slice(0, 140)
+            });
+          } catch (_) {
+          } finally {
+            inConsoleHook = false;
+          }
+        };
+        wrappedConsoleError.__ttmkHooked = true;
+        root.console.error = wrappedConsoleError;
+      }
+
+      // 4) Auto-flush & Pull Cloud Bug Logs when device comes online or tab regains focus
       root.addEventListener('online', () => {
         flushErrors();
+        pullRemoteBugLogs();
       });
+
+      if (root.document && typeof root.document.addEventListener === 'function') {
+        root.document.addEventListener('visibilitychange', () => {
+          if (root.document.visibilityState === 'visible') {
+            flushErrors();
+          }
+        });
+      }
     }
 
     // สร้างคำขอ PR / Change Approval จากหน้างานหรือ Dev
@@ -448,11 +794,19 @@
 
     return {
       STORAGE_KEY,
+      HISTORY_KEY,
       PR_KEY,
       PR_AUDIT_KEY,
       initGlobalErrorHooks,
       recordError,
+      reportUserIssue,
+      openUserIssueModal,
       flushErrors,
+      pullRemoteBugLogs,
+      getLastPullTimestamp,
+      startAutoPullLoop,
+      stopAutoPullLoop,
+      resolveEndpoint,
       monitoredFetch,
       submitChangePR,
       decidePR,

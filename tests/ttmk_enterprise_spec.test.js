@@ -24,10 +24,9 @@ const {
 const TTMK_GUARD = require(path.resolve(__dirname, '../ttmk-rbac-updater.js'));
 
 let passed = 0;
+const testQueue = [];
 function test(name, fn) {
-  fn();
-  passed++;
-  console.log(`  [PASS] ${name}`);
+  testQueue.push({ name, fn });
 }
 
 console.log('=== TTMK Enterprise Unit & Integration Tests ===');
@@ -311,4 +310,50 @@ test('5.2 HMAC-SHA256 Signed Session Token verifies signature, role, and TTL exp
   assert.strictEqual(expCheck.code, 'TOKEN_EXPIRED');
 });
 
-console.log(`\nALL ${passed} TESTS PASSED SUCCESSFULLY!`);
+test('5.3 User Issue Reporter & Remote Bug_Logs Cloud Puller deduplicate and scrub PDPA', async () => {
+  const userIssue = TTMK_TELEMETRY.reportUserIssue({
+    category: 'USER_UI_ISSUE',
+    moduleName: 'TTMK-Mobile',
+    driverId: 'DRV-001',
+    message: 'แชทพิมพ์ไม่ได้ เบอร์ 0812345678 email drv1@ttmk.co.th'
+  });
+  assert.ok(userIssue && userIssue.id, 'User issue must produce an Error_ID');
+  assert.ok(userIssue.message.includes('081-XXX-5678'), 'User issue phone must be PDPA-masked');
+  assert.ok(!userIssue.message.includes('drv1@ttmk.co.th'), 'User issue email must be PDPA-masked');
+
+  // Mock fetch to verify pullRemoteBugLogs merges new cloud logs & deduplicates existing IDs
+  const origFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      success: true,
+      logs: [
+        { id: userIssue.id, timestamp: '2026-12-27T01:00:00Z', type: 'USER_UI_ISSUE', message: 'Duplicate should be skipped' },
+        { id: 'ERR-CLOUD-REMOTE-9001', timestamp: '2026-12-27T02:00:00Z', type: 'CAMERA_DEVICE_ERROR', driverId: 'DRV-007', url: 'android://apk', message: 'Camera busy on 0899998888' }
+      ]
+    })
+  });
+  try {
+    const pullRes = await TTMK_TELEMETRY.pullRemoteBugLogs({ endpoint: 'https://mock.gas/exec' });
+    assert.strictEqual(pullRes.pulled, 2);
+    assert.strictEqual(pullRes.added, 1, 'Only non-duplicate remote log should be added');
+    const merged = TTMK_TELEMETRY.getErrorHistory().find((x) => x.id === 'ERR-CLOUD-REMOTE-9001');
+    assert.ok(merged, 'Merged remote bug must exist in history');
+    assert.strictEqual(merged.sourceOrigin, 'CLOUD_BUG_LOGS');
+    assert.ok(merged.message.includes('089-XXX-8888'), 'Pulled remote bug message must also be PDPA-masked');
+  } finally {
+    global.fetch = origFetch;
+  }
+});
+
+(async () => {
+  for (const t of testQueue) {
+    await t.fn();
+    passed++;
+    console.log(`  [PASS] ${t.name}`);
+  }
+  console.log(`\nALL ${passed} TESTS PASSED SUCCESSFULLY!`);
+})().catch((err) => {
+  console.error('\nTEST SUITE FAILED:', err);
+  process.exit(1);
+});

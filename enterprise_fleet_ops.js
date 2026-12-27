@@ -259,6 +259,66 @@
       pe.awardPoints({ eventType: 'ALCOHOL_CHECK', driverId: 'DRV-003', driverName: 'ดุรงค์ฤทธิ์ ล้ำเลิศ', vehiclePlate: '72-1979', date: '2026-12-25', refId: 'SEED_ALC' });
       pe.awardPoints({ eventType: 'QUARTERLY_AUDIT', driverId: 'DRV-003', driverName: 'ดุรงค์ฤทธิ์ ล้ำเลิศ', vehiclePlate: '72-1979', date: '2026-10-06', refId: 'QA-2026Q4-721979' });
     }
+
+    ensureQaBugReportsAndStagedPrs();
+  }
+
+  function ensureQaBugReportsAndStagedPrs() {
+    if (!window.TTMK_TELEMETRY) return;
+    const tel = window.TTMK_TELEMETRY;
+    const qaSeedFlag = 'TTMK_QA_V252_STAGED_V1';
+    if (localStorage.getItem(qaSeedFlag) === '1') return;
+
+    // 1. Seed discovered full-system QA Bug Reports across Android APK, Mobile WebApp, Simulator & Control Center
+    const discoveredBugs = [
+      { id: 'BUG-AND-01', type: 'QA_ANDROID_APK', driverId: 'QA_EMULATOR_5554', url: 'android://com.ttmk.driver.mobile/v2.5.1', message: '[HIGH] ปุ่มย้อนกลับ Android (Predictive Back / KEYCODE_BACK บน SDK 35) ไม่ปิด Modal ที่เปิดซ้อนด้านบนสุด (เช่น เมนู 7 / กล้องสด / Swal)' },
+      { id: 'BUG-AND-02', type: 'QA_ANDROID_AND_WEB', driverId: 'QA_EMULATOR_5554', url: 'TTMK-Mobile/index.html#tab-view-chat', message: '[HIGH] แท็บ 2 แชท/โทรศูนย์: ช่องพิมพ์ข้อความและปุ่มส่งถูกแถบเมนูด้านล่าง (.bottom-nav-bar) ทับซ่อนตกขอบล่างบนหน้าจอ 360x800dp และชิปที่ 4 ถูกตัดขอบ' },
+      { id: 'BUG-AND-03', type: 'QA_ANDROID_UI', driverId: 'QA_EMULATOR_5554', url: 'TTMK-Mobile/index.html#top-a11y-bar', message: '[MEDIUM] แถบปรับฟอนต์ด้านบน ก++ 140% ล้นขอบขวาเล็กน้อยบนหน้าจอมือถือขนาดกว้าง 360dp (Redmi 14C)' },
+      { id: 'BUG-AND-04', type: 'QA_ANDROID_CAMERA', driverId: 'QA_EMULATOR_5554', url: 'android://MainActivity/onShowFileChooser', message: '[MEDIUM] ปุ่ม กล้องเครื่อง/ไฟล์ บน Android 13–15 เปิดหน้าคลังภาพ PhotoPicker แทนการเรียก ACTION_IMAGE_CAPTURE ควบคู่คลังภาพ' },
+      { id: 'BUG-MOB-01', type: 'QA_MOBILE_WEBAPP', driverId: 'QA_WEB_MOBILE', url: 'TTMK-Mobile/index.html#tab-view-home', message: '[LOW] กล่อง ดูรายละเอียดแต่ละเมนู & กฎความปลอดภัย แสดงเฉพาะเมนู 1–5 ยังไม่รวมคำอธิบายเมนู 6, 7 และ 8' },
+      { id: 'BUG-MOB-02', type: 'QA_MOBILE_WEBAPP', driverId: 'QA_WEB_MOBILE', url: 'TTMK-Mobile/js/app.js#switchBottomTab', message: '[MEDIUM] การสลับแท็บล่าง 1–4 สั่งเลื่อน window.scrollTo แทน .main-scroll-area ทำให้ตำแหน่งเลื่อนหน้าจอค้างกลางหน้า' },
+      { id: 'BUG-MOB-03', type: 'QA_MOBILE_WEBAPP', driverId: 'QA_WEB_MOBILE', url: 'TTMK-Mobile/js/app.js#F-CAM-032', message: '[MEDIUM] รายละเอียดใบตรวจรถ F-CAM-032_r3 แสดงเลขข้อ [13] และ [17] ซ้ำ และประวัติรถ EV 72-8297 บางรายการแสดงเป็น ดีเซล • 0 กม.' },
+      { id: 'BUG-MOB-04', type: 'QA_MOBILE_WEBAPP', driverId: 'QA_WEB_MOBILE', url: 'TTMK-Mobile/index.html#tab-view-profile', message: '[MEDIUM] แท็บ 4 ข้อมูลฉัน: ตัวเลือกทะเบียนรถมี 72-8297 ซ้ำกับ 72-8297 สระบุรี และช่องแก้ไข PIN แสดงตัวเลขเปิดเผย (type=text)' },
+      { id: 'BUG-MOB-05', type: 'QA_MOBILE_WEBAPP', driverId: 'QA_WEB_MOBILE', url: 'TTMK-Mobile/index.html#homeStatusAlc', message: '[LOW] ป้ายสถานะเมนู 1 และ 2 กระพริบเป็น ตรวจแล้ว ชั่วคราวก่อนซิงก์ข้อมูลจริงเสร็จหลัง Login' },
+      { id: 'BUG-SIM-01', type: 'QA_SIMULATOR', driverId: 'QA_SIMULATOR', url: 'TTMK-Mobile/simulator.html', message: '[LOW] หน้า Simulator ค่าเริ่มต้นเวอร์ชันยังเป็น 2.5.0 (กระพริบ v2.4.0), ตัวนับ Auto-QA ข้าม 7/8 และตัวสแกนขอบล้นยังไม่ตรวจปุ่มย่อยที่ตัดคำ' },
+      { id: 'BUG-CC-01', type: 'QA_CONTROL_CENTER', driverId: 'QA_DESKTOP', url: 'index.html#preloadAllEvidencePhotos', message: '[MEDIUM] หน้าหลัก Control Center พยายาม preload ไฟล์รูป ./assets/alcohol_evidence/FACE_*.jpg ที่ไม่มีในโฟลเดอร์ ทำให้โหลดหน้าแรกช้าลง' },
+      { id: 'BUG-CC-02', type: 'QA_CONTROL_CENTER', driverId: 'QA_DESKTOP', url: 'index.html#fleet-kpi-counts', message: '[HIGH] จำนวนรถรวมไม่ตรงกันระหว่าง Overview (44 คัน), เมนู 2.4/2.5 (47 คัน) และเมนู 4 ERP (45 คัน vs ดีเซล 40 + EV 4 = 44) + ESG ค้างค่า 30% EV' },
+      { id: 'BUG-CC-03', type: 'QA_CONTROL_CENTER', driverId: 'QA_DESKTOP', url: 'index.html#overview-revenue-chart', message: '[MEDIUM] กราฟแนวโน้มรายได้และจำนวนเที่ยววิ่ง 30 วัน เรียงแกนวันที่ย้อนกลับจากใหม่ไปเก่า (ซ้ายไปขวา)' },
+      { id: 'BUG-CC-04', type: 'QA_CONTROL_CENTER', driverId: 'QA_DESKTOP', url: 'index.html#billing-fuel-calc', message: '[MEDIUM] เมนู 3 คำนวณอัตราสิ้นเปลืองน้ำมันดีเซล (KM/L) ยังรวมรถบรรทุกไฟฟ้า 100% EV (เช่น 72-8297) อยู่ในตัวเลือก' },
+      { id: 'BUG-CC-05', type: 'QA_CONTROL_CENTER', driverId: 'QA_DESKTOP', url: 'index.html#route-planning', message: '[LOW] เมนู 6 วางแผนการเดินรถ แสดงรายการเส้นทาง [FEED_01] ซ้ำ 3 รายการใน Dropdown' },
+      { id: 'BUG-CC-06', type: 'QA_CONTROL_CENTER', driverId: 'QA_DESKTOP', url: 'index.html#thai-calendar', message: '[LOW] เมนู 7.1 ปฏิทินไทยตั้งโต๊ะ แถบเครื่องมือปากกาด้านขวาตัดปุ่มล่างสุด (ทำซ้ำ) บนจอ 1280x800 และป้ายย่อยเมนูซ้ายสีกลืนเมื่อ Active' },
+      { id: 'BUG-CC-07', type: 'QA_PDPA_DATA_HYGIENE', driverId: 'QA_SECURITY', url: 'index.html + maintenance/index.html', message: '[HIGH] ข้อมูลทะเบียนรถของ DRV-022 มีเลข 13 หลักปะปนในชีต, ตาราง ERP แสดง PIN แบบไม่ซ่อนตัวเลข และเบอร์โทรท้ายหน้าแจ้งซ่อมขาดเลข 0 นำหน้า' }
+    ];
+
+    discoveredBugs.forEach((b) => {
+      tel.recordError(b.type, {
+        id: b.id,
+        driverId: b.driverId,
+        url: b.url,
+        message: b.message,
+        sourceOrigin: 'QA_FULL_AUDIT'
+      });
+    });
+
+    // 2. Stage Unified Batch Fix PR in PENDING_APPROVAL waiting for Admin (Taweesak.kom) to approve all fixes at once
+    const existingPrs = tel.getPrList();
+    if (!existingPrs.some((p) => p.versionTag === 'v2.5.2-unified-qa' || (p.title && p.title.includes('v2.5.2 Unified QA Bug Fix')))) {
+      tel.submitChangePR({
+        title: '[Staged Batch Fix] v2.5.2 Unified QA Bug Fix — แก้ไขครบ 17 รายการ (Control Center + Mobile WebApp + Android APK)',
+        moduleName: 'All Platforms (Control-Center, TTMK-Mobile & Android APK)',
+        summary: 'รวบรวมผลการทดสอบจริงครบทุกฟังก์ชันบนเว็บศูนย์ควบคุม, TTMK-Mobile และแอป Android Emulator เตรียมพร้อมแก้ไขรวดเดียวเมื่อ Admin กดอนุมัติ (ปิดปัญหาปุ่ม Back บน Android SDK 35, ช่องพิมพ์แชทตกขอบล่าง, กล้องถ่ายสด Android, ยอดกองรถ ERP/Overview/ESG ให้ตรงกัน 100%, กราฟ 30 วัน, คัดกรอง EV ออกจากคำนวณดีเซล และซ่อน PIN/กรองข้อมูลเลข 13 หลักตาม PDPA)',
+        riskLevel: 'HIGH',
+        versionTag: 'v2.5.2-unified-qa',
+        requestedBy: 'QA_AUTOMATION_SUITE',
+        diffHint: [
+          '1) Android APK (MainActivity.java, AndroidManifest.xml): รองรับ Predictive Back / ปิด Modal ชั้นบนสุด + Chooser กล้องถ่ายสด ACTION_IMAGE_CAPTURE ควบคู่คลังภาพ',
+          '2) TTMK-Mobile (index.html, css/app.css, js/app.js, simulator.html): แก้ช่องแชทแท็บ 2 ไม่จมใต้ Bottom Nav, ปรับแถบ ก++ 140% พอดีจอ 360dp, รีเซ็ต scroll .main-scroll-area, แก้เลขข้อตรวจรถ [13]/[17] ซ้ำ, ซ่อน PIN & ลบทะเบียนซ้ำ',
+          '3) Control Center & Sub-Apps (index.html, enterprise_fleet_ops.js, erp_driver_app_control.js, maintenance/index.html): รวมศูนย์ตัวเลขกองรถ ERP/Overview/2.5/ESG ให้ตรงกัน 100%, เรียงแกนเวลาแนวโน้มรายได้ 30 วัน, กรองรถ EV ออกจากคำนวณดีเซล KM/L, ลบเส้นทางซ้ำ, Mask รหัส PIN/เลข 13 หลัก และแก้เบอร์ติดต่อ 062-3285963'
+        ].join('\n')
+      });
+    }
+
+    localStorage.setItem(qaSeedFlag, '1');
   }
 
   // ==========================================================================
@@ -390,6 +450,12 @@
     const bugs = window.TTMK_TELEMETRY.getErrorHistory().slice().reverse();
     const pendingQueue = window.TTMK_TELEMETRY.getPendingErrors();
     const gate = window.TTMK_TELEMETRY.canDeployRelease(prs);
+    const lastPulledIso = window.TTMK_TELEMETRY.getLastPullTimestamp
+      ? window.TTMK_TELEMETRY.getLastPullTimestamp()
+      : '';
+    const lastPulledLabel = lastPulledIso
+      ? lastPulledIso.slice(0, 19).replace('T', ' ')
+      : 'รอซิงก์รอบแรก...';
 
     const riskBadge = (risk) => {
       if (risk === 'HIGH') return '<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-extrabold">HIGH RISK</span>';
@@ -510,18 +576,31 @@
           <!-- Client Error Telemetry (Bug_Logs) -->
           <div class="lg:col-span-7 glass-panel p-4 space-y-2.5">
             <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-              <h4 class="font-extrabold text-xs text-slate-800 dark:text-white flex items-center gap-1.5">
-                <i class="fa-solid fa-bug text-rose-600"></i>
-                Bug Report Telemetry Queue (ชีต Bug_Logs • สะสม ${bugs.length} | รอซิงก์ ${pendingQueue.length})
-              </h4>
-              <div class="flex items-center gap-1.5">
-                <button type="button" onclick="window.TTMKEnterpriseOps.simulateSampleError()"
-                        class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/40 text-[11px] font-bold">
-                  ⚡ จำลอง Error (PDPA Mask)
+              <div>
+                <h4 class="font-extrabold text-xs text-slate-800 dark:text-white flex items-center gap-1.5">
+                  <i class="fa-solid fa-bug text-rose-600"></i>
+                  Bug Report Telemetry & Cloud Log Collector (ชีต Bug_Logs • สะสม ${bugs.length} | รอส่ง ${pendingQueue.length})
+                </h4>
+                <div class="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono font-bold mt-0.5">
+                  🔄 Auto-Pull ดึงข้อมูลปัญหาผู้ใช้จาก Cloud ทุก 45 วินาที • ดึงล่าสุด: ${esc(lastPulledLabel)}
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="window.TTMKEnterpriseOps.openUserBugReport()"
+                        class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold">
+                  🐞 แจ้งปัญหาใหม่
+                </button>
+                <button type="button" onclick="window.TTMKEnterpriseOps.pullCloudBugLogsNow()"
+                        class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold">
+                  🔄 ดึง Log จาก Cloud
                 </button>
                 <button type="button" onclick="window.TTMKEnterpriseOps.flushTelemetryNow()"
-                        class="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold">
+                        class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold">
                   ☁️ Sync ขึ้น Bug_Logs
+                </button>
+                <button type="button" onclick="window.TTMKEnterpriseOps.simulateSampleError()"
+                        class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/40 text-[11px] font-bold">
+                  ⚡ จำลอง Error
                 </button>
                 <button type="button" onclick="window.TTMKEnterpriseOps.clearTelemetryLogs()"
                         class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-[11px] font-bold">
@@ -530,19 +609,22 @@
               </div>
             </div>
 
-            <div class="max-h-64 overflow-y-auto space-y-1.5 text-[11px]">
+            <div class="max-h-72 overflow-y-auto space-y-1.5 text-[11px]">
               ${bugs.length === 0 ? `
                 <div class="p-6 text-center text-emerald-600 dark:text-emerald-400 font-bold">
                   ✅ ระบบเสถียร ไม่พบ Runtime Error / Promise Rejection / GAS Timeout ในคิว
                 </div>
               ` : bugs.map((b) => `
                 <div class="p-2.5 rounded-lg bg-rose-50/50 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/50 font-mono">
-                  <div class="flex items-center justify-between font-bold text-rose-700 dark:text-rose-300">
+                  <div class="flex items-center justify-between gap-2 flex-wrap font-bold text-rose-700 dark:text-rose-300">
                     <span>[${esc(b.type)}] ${esc(b.id)}</span>
-                    <span>${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
+                    <span class="flex items-center gap-1.5">
+                      <span class="px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[9px]">${esc(b.sourceOrigin || b.platform || 'DEVICE')}</span>
+                      <span>${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
+                    </span>
                   </div>
                   <div class="text-slate-800 dark:text-slate-200 mt-0.5 font-sans font-semibold">${esc(b.message || '-')}</div>
-                  <div class="text-[10px] text-slate-500">Driver: ${esc(b.driverId)} • URL: ${esc(b.url)}</div>
+                  <div class="text-[10px] text-slate-500">Reporter/Driver: ${esc(b.driverId)} • Target: ${esc(b.url)}</div>
                 </div>
               `).join('')}
             </div>
@@ -1382,15 +1464,37 @@
       renderPrTelemetryViews();
       if (window.Swal) {
         Swal.fire({
-          icon: 'info',
+          icon: r.skipped ? 'info' : 'success',
           title: 'อัปเดตคิว Bug_Logs',
           text: r.skipped
-            ? `เก็บอยู่ใน Offline Queue พร้อมซิงก์ (${r.remaining} รายการ) — ตั้งค่า TELEMETRY_ENDPOINT เพื่อยิงขึ้น GAS WebApp จริง`
+            ? (r.remaining === 0 ? 'คิวซิงก์ขึ้น Google Sheets (Bug_Logs) ครบทุกรายการแล้ว' : `เก็บอยู่ใน Offline Queue พร้อมซิงก์ (${r.remaining} รายการ)`)
             : `ส่งขึ้น Google Sheets (Bug_Logs) สำเร็จ ${r.flushed} รายการ`,
           timer: 2200,
           showConfirmButton: false
         });
       }
+    },
+
+    async pullCloudBugLogsNow() {
+      if (!window.TTMK_TELEMETRY || typeof window.TTMK_TELEMETRY.pullRemoteBugLogs !== 'function') return;
+      await window.TTMK_TELEMETRY.flushErrors();
+      const r = await window.TTMK_TELEMETRY.pullRemoteBugLogs({ limit: 200 });
+      renderPrTelemetryViews();
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'success',
+          title: 'ดึงข้อมูล Bug_Logs จาก Cloud สำเร็จ',
+          text: `ตรวจสอบจาก ${r.pullSource || 'Cloud'} (${r.pulled} รายการ) • พบรายการใหม่เพิ่ม ${r.added} รายการ (รวมสะสม ${r.total} รายการ)`,
+          timer: 2300,
+          showConfirmButton: false
+        });
+      }
+    },
+
+    async openUserBugReport() {
+      if (!window.TTMK_TELEMETRY || typeof window.TTMK_TELEMETRY.openUserIssueModal !== 'function') return;
+      await window.TTMK_TELEMETRY.openUserIssueModal('Control-Center');
+      renderPrTelemetryViews();
     },
 
     clearTelemetryLogs() {
@@ -2081,6 +2185,9 @@
   // ==========================================================================
   function bootstrapEnterpriseOps() {
     ensureSeedEnterpriseData();
+    if (window.TTMK_TELEMETRY && typeof window.TTMK_TELEMETRY.startAutoPullLoop === 'function') {
+      window.TTMK_TELEMETRY.startAutoPullLoop(45000);
+    }
     if (window.TTMK_GUARD) {
       window.TTMK_GUARD.registerRootServiceWorker('./sw.js');
       updateTopbarRoleUI();
@@ -2130,9 +2237,13 @@
       window.switchTab = wrapped;
     }
 
-    window.addEventListener('ttmk-enterprise-updated', () => {
+    window.addEventListener('ttmk-enterprise-updated', (ev) => {
       updatePrTopbarBadges();
       injectOverviewQuarterlyStatusBanner();
+      const topic = ev && ev.detail && ev.detail.topic;
+      if (topic === 'telemetry_pulled' || topic === 'bug_recorded' || topic === 'pr_updated' || topic === 'pr_decided') {
+        renderPrTelemetryViews();
+      }
     });
     window.addEventListener('ttmk-rbac-changed', () => {
       updateTopbarRoleUI();

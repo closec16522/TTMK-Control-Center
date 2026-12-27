@@ -752,6 +752,14 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
+  if (action === "listBugLogs" || action === "getBugLogs") {
+    var bugLimit = Number(e.parameter.limit) || 150;
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      logs: getBugLogsFromSheet(bugLimit)
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
     extV2Supported: true,
@@ -2797,25 +2805,46 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
     return { success: true, role: roleTarget, updatedBy: authAdmin.user.displayName };
   }
 
-  // 1. Batch Error Telemetry -> Bug_Logs (Allowed from any client app to capture field crashes)
+  // 1. Batch Error Telemetry -> Bug_Logs (Allowed from any client app to capture field crashes, with Error_ID dedup)
   if (action === "BUG_TELEMETRY_BATCH") {
     var bugSheet = opSs.getSheetByName("Bug_Logs");
+    var existingBugIds = {};
+    if (bugSheet && bugSheet.getLastRow() > 1) {
+      var idVals = bugSheet.getRange(2, 1, bugSheet.getLastRow() - 1, 1).getValues();
+      for (var bi = 0; bi < idVals.length; bi++) {
+        var eid = String(idVals[bi][0] || "").trim();
+        if (eid) existingBugIds[eid] = true;
+      }
+    }
     var logs = Array.isArray(payload.logs) ? payload.logs : [];
+    var writtenCount = 0;
     logs.slice(0, 100).forEach(function (item) {
+      var itemId = String(item.id || ("ERR-" + Date.now())).trim();
+      if (existingBugIds[itemId]) return;
+      existingBugIds[itemId] = true;
       bugSheet.appendRow([
-        item.id || ("ERR-" + Date.now()),
+        itemId,
         item.timestamp || new Date().toISOString(),
         item.type || "RUNTIME_ERROR",
         item.url || "",
         item.driverId || "UNKNOWN",
         String(item.message || "").slice(0, 1000),
-        item.source || item.endpoint || "",
+        item.source || item.endpoint || item.moduleName || "",
         (item.line || 0) + ":" + (item.col || 0),
         String(item.userAgent || "").slice(0, 300),
-        "OPEN"
+        item.resolutionStatus || "OPEN"
       ]);
+      writtenCount++;
     });
-    return { success: true, recorded: logs.length };
+    return { success: true, recorded: writtenCount, received: logs.length };
+  }
+
+  // 1.1 Pull Latest Bug_Logs for Admin Telemetry Console
+  if (action === "BUG_LOGS_LIST") {
+    return {
+      success: true,
+      logs: getBugLogsFromSheet(Number(payload.limit) || 150, opSs)
+    };
   }
 
   // 2. PR Submission & Admin Approval Gate -> PR_Approvals
@@ -3040,4 +3069,42 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
   }
 
   return null;
+}
+
+/**
+ * ดึงข้อมูลรายการปัญหาที่ผู้ใช้พบล่าสุดจากชีต Bug_Logs (เรียงเก่า -> ใหม่ สำหรับ Merge เข้าหน้า Admin 9.1)
+ */
+function getBugLogsFromSheet(limit, customOpSs) {
+  try {
+    var ss = customOpSs || getAppSpreadsheet();
+    var bugSheet = ss.getSheetByName("Bug_Logs");
+    if (!bugSheet || bugSheet.getLastRow() <= 1) return [];
+    var maxRows = Math.min(Math.max(Number(limit) || 150, 1), 500);
+    var totalDataRows = bugSheet.getLastRow() - 1;
+    var startRow = Math.max(2, bugSheet.getLastRow() - maxRows + 1);
+    var numRows = bugSheet.getLastRow() - startRow + 1;
+    if (numRows <= 0 || totalDataRows <= 0) return [];
+    var rows = bugSheet.getRange(startRow, 1, numRows, 10).getValues();
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r[0] && !r[5]) continue;
+      out.push({
+        id: String(r[0] || ""),
+        timestamp: r[1] instanceof Date ? r[1].toISOString() : String(r[1] || ""),
+        type: String(r[2] || "RUNTIME_ERROR"),
+        url: String(r[3] || ""),
+        driverId: String(r[4] || "UNKNOWN"),
+        message: String(r[5] || ""),
+        source: String(r[6] || ""),
+        lineCol: String(r[7] || "0:0"),
+        userAgent: String(r[8] || ""),
+        resolutionStatus: String(r[9] || "OPEN")
+      });
+    }
+    return out;
+  } catch (err) {
+    Logger.log("getBugLogsFromSheet error: " + err.message);
+    return [];
+  }
 }
