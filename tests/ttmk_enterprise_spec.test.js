@@ -14,7 +14,9 @@
  * ============================================================================
  */
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const {
   TTMK_TELEMETRY,
@@ -343,6 +345,58 @@ test('5.3 User Issue Reporter & Remote Bug_Logs Cloud Puller deduplicate and scr
     assert.ok(merged.message.includes('089-XXX-8888'), 'Pulled remote bug message must also be PDPA-masked');
   } finally {
     global.fetch = origFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// SUITE 6: PRE-BOOT TELEMETRY LOAD ORDER & INLINE HTML <SCRIPT> SYNTAX GUARD
+// ---------------------------------------------------------------------------
+test('6.1 Every HTML page loads ttmk-telemetry-pr.js in <head> FIRST and all inline <script> blocks compile with zero SyntaxErrors', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const htmlFiles = [
+    'index.html',
+    'TTMK-Mobile/index.html',
+    'TTMK-Mobile/simulator.html',
+    'Alcohol/index.html',
+    'Alcohol/register.html',
+    'CheckTruck/index.html',
+    'maintenance/index.html'
+  ];
+
+  for (const rel of htmlFiles) {
+    const fullPath = path.join(rootDir, rel);
+    const html = fs.readFileSync(fullPath, 'utf8');
+
+    // 1. Verify ttmk-telemetry-pr.js is loaded inside <head> BEFORE any inline <script> block!
+    const headEnd = html.indexOf('</head>');
+    assert.ok(headEnd > 0, `${rel} must have a </head> tag`);
+    const headHtml = html.slice(0, headEnd);
+    const telIdx = headHtml.indexOf('ttmk-telemetry-pr.js');
+    assert.ok(telIdx > 0, `${rel} MUST load ttmk-telemetry-pr.js inside <head> to catch parse/boot SyntaxErrors!`);
+
+    const firstScriptIdx = html.indexOf('<script');
+    const telScriptTagIdx = html.lastIndexOf('<script', telIdx);
+    assert.strictEqual(
+      firstScriptIdx,
+      telScriptTagIdx,
+      `${rel} MUST load ttmk-telemetry-pr.js as the VERY FIRST <script> tag on the page!`
+    );
+
+    // 2. Parse every inline <script> block with Node vm.Script to catch any SyntaxError at build/test time!
+    const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+    let match;
+    let blockIdx = 0;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      const attrs = match[1] || '';
+      const code = match[2] || '';
+      if (/\bsrc\s*=/i.test(attrs)) continue;
+      if (/\btype\s*=\s*["'](?!text\/javascript|application\/javascript)[^"']+["']/i.test(attrs)) continue;
+      blockIdx++;
+      if (!code.trim()) continue;
+      // Calculate exact starting line number in the HTML file for clear diagnostics
+      const lineOffset = html.slice(0, match.index).split('\n').length - 1;
+      new vm.Script(code, { filename: `${rel}#inline-script-${blockIdx}`, lineOffset });
+    }
   }
 });
 

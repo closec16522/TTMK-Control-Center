@@ -329,6 +329,8 @@
         driverId: b.driverId,
         url: b.url,
         message: b.message,
+        resolutionStatus: 'RESOLVED_V2.5.2',
+        skipCloudQueue: true,
         sourceOrigin: 'QA_FULL_AUDIT'
       });
     });
@@ -478,6 +480,9 @@
     const pendingPrs = prs.filter((p) => p.status === 'PENDING_APPROVAL');
     const gate = window.TTMK_TELEMETRY.canDeployRelease(prs);
     const bugs = window.TTMK_TELEMETRY.getErrorHistory();
+    const activeRuntimeBugs = bugs.filter(
+      (b) => b && !/^QA_/.test(String(b.type || '')) && b.resolutionStatus !== 'RESOLVED_V2.5.2'
+    );
 
     const badgeTop = document.getElementById('topPrGateBadge');
     if (badgeTop) {
@@ -488,13 +493,32 @@
     }
     const navBadge = document.getElementById('navPrGateBadge');
     if (navBadge) {
-      navBadge.textContent = !gate.allowed ? `HIGH:${gate.pendingHighCount}` : `${pendingPrs.length} PR`;
-      navBadge.className = !gate.allowed
-        ? 'text-[9px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono font-extrabold'
+      navBadge.textContent = activeRuntimeBugs.length > 0
+        ? `BUG:${activeRuntimeBugs.length}`
+        : (!gate.allowed ? `HIGH:${gate.pendingHighCount}` : `${pendingPrs.length} PR`);
+      navBadge.className = (activeRuntimeBugs.length > 0 || !gate.allowed)
+        ? 'text-[9px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono font-extrabold animate-pulse'
         : 'text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono font-extrabold';
     }
     const bugCnt = document.getElementById('topBugCountLabel');
-    if (bugCnt) bugCnt.textContent = String(bugs.length);
+    const bugBtn = document.getElementById('topBugAlertBtn');
+    const bugIcon = document.getElementById('topBugAlertIcon');
+    if (bugCnt) {
+      bugCnt.textContent = String(activeRuntimeBugs.length);
+      bugCnt.className = activeRuntimeBugs.length > 0
+        ? 'px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono font-extrabold animate-pulse'
+        : 'px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-mono font-extrabold';
+    }
+    if (bugBtn) {
+      bugBtn.className = activeRuntimeBugs.length > 0
+        ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 hover:bg-rose-100 border border-rose-400 dark:border-rose-700 transition'
+        : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 border border-emerald-300 dark:border-emerald-700 transition';
+    }
+    if (bugIcon) {
+      bugIcon.className = activeRuntimeBugs.length > 0
+        ? 'fa-solid fa-bug text-[11px] text-rose-600 dark:text-rose-400 animate-bounce'
+        : 'fa-solid fa-bug text-[11px] text-emerald-600 dark:text-emerald-400';
+    }
   }
 
   function buildPrAndTelemetryInnerHtml() {
@@ -668,19 +692,23 @@
                 <div class="p-6 text-center text-emerald-600 dark:text-emerald-400 font-bold">
                   ✅ ระบบเสถียร ไม่พบ Runtime Error / Promise Rejection / GAS Timeout ในคิว
                 </div>
-              ` : bugs.map((b) => `
-                <div class="p-2.5 rounded-lg bg-rose-50/50 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/50 font-mono">
-                  <div class="flex items-center justify-between gap-2 flex-wrap font-bold text-rose-700 dark:text-rose-300">
+              ` : bugs.map((b) => {
+                const isResolved = b.resolutionStatus === 'RESOLVED_V2.5.2' || /^QA_/.test(String(b.type || ''));
+                return `
+                <div class="p-2.5 rounded-lg ${isResolved ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50' : 'bg-rose-50/60 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800'} font-mono">
+                  <div class="flex items-center justify-between gap-2 flex-wrap font-bold ${isResolved ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}">
                     <span>[${esc(b.type)}] ${esc(b.id)}</span>
                     <span class="flex items-center gap-1.5">
+                      <span class="px-1.5 py-0.2 rounded ${isResolved ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'} text-[9px]">${isResolved ? '✓ RESOLVED v2.5.2' : '🔴 LIVE ERROR'}</span>
                       <span class="px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[9px]">${esc(b.sourceOrigin || b.platform || 'DEVICE')}</span>
                       <span>${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
                     </span>
                   </div>
                   <div class="text-slate-800 dark:text-slate-200 mt-0.5 font-sans font-semibold">${esc(b.message || '-')}</div>
-                  <div class="text-[10px] text-slate-500">Reporter/Driver: ${esc(b.driverId)} • Target: ${esc(b.url)}</div>
+                  <div class="text-[10px] text-slate-500">Reporter/Driver: ${esc(b.driverId)}${b.line ? ` • Line ${esc(b.line)}:${esc(b.col || 0)}` : ''} • Target: ${esc(b.url)}</div>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           </div>
         </div>

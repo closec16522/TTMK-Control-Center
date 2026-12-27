@@ -7,6 +7,8 @@
   <meta name="darkreader-lock" id="ttmkDarkReaderLock">
   <meta http-equiv="Permissions-Policy" content="unload=*">
   <title>หจก.ทั่วไทยขนส่งมงคล | TTMK Control Center Dashboard & TSM Safety Platform</title>
+  <!-- Pre-Boot Black-Box Bug Report & SyntaxError Telemetry (MUST load FIRST in <head> to catch parse/boot errors in all scripts!) -->
+  <script src="./ttmk-telemetry-pr.js"></script>
   <script>
     // Early pre-paint Display Tone & Force-Dark Opt-Out initializer
     (function() {
@@ -877,7 +879,17 @@
                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 border border-indigo-300 dark:border-indigo-700 transition">
           <i class="fa-solid fa-code-pull-request text-[11px] text-indigo-600 dark:text-indigo-400"></i>
           <span class="hidden md:inline">PR Approval</span>
-          <span id="topPrGateBadge" class="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono font-extrabold">1</span>
+          <span id="topPrGateBadge" class="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-mono font-extrabold">0</span>
+        </button>
+
+        <!-- Live Bug Report & Runtime Error Monitor Pill -->
+        <button type="button" id="topBugAlertBtn" data-menu-key="pr_gate"
+                onclick="if(window.TTMKEnterpriseOps){window.TTMKEnterpriseOps.openPrDrawer();}else if(window.TTMK_TELEMETRY){window.TTMK_TELEMETRY.openEmergencyDiagnosticsModal();}"
+                title="ระบบตรวจจับ Error อัตโนมัติ & Bug_Logs จากทุกอุปกรณ์"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 border border-emerald-300 dark:border-emerald-700 transition">
+          <i class="fa-solid fa-bug text-[11px] text-emerald-600 dark:text-emerald-400" id="topBugAlertIcon"></i>
+          <span class="hidden md:inline">Bug Report</span>
+          <span id="topBugCountLabel" class="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-mono font-extrabold">0</span>
         </button>
 
         <!-- Alcohol App Quick Button -->
@@ -7988,14 +8000,6 @@
         }
       });
     }
-          const img = new Image();
-          img.referrerPolicy = "no-referrer";
-          img.src = repSrc;
-          window.cachedReportImgs[repSrc] = img;
-          if (log.localReportUrl) window.cachedReportImgs[log.localReportUrl] = img;
-        }
-      });
-    }
 
     function getDriverPhotoInfo(log) {
       if (!log) return { fileId: "1UJcGYbTRV92w1gFiPSNhic1sTBPLNWDe", localSrc: "./assets/alcohol_evidence/FACE_Drv70-9312_20261012_112021.jpg", cdnSrc: "https://lh3.googleusercontent.com/d/1UJcGYbTRV92w1gFiPSNhic1sTBPLNWDe" };
@@ -12899,7 +12903,6 @@ function closeRoutePlanPrintModal() {
       initRoutePlanning();
     });
   </script>
-  <script src="./ttmk-telemetry-pr.js"></script>
   <script src="./ttmk-rbac-updater.js"></script>
   <script src="./erp_driver_app_control.js"></script>
   <script src="./admin_chat_and_line_oa.js"></script>

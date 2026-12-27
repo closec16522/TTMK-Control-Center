@@ -46,7 +46,10 @@
       if (!window.appState) window.appState = appState;
       return appState;
     }
-    return window.appState || null;
+    if (!window.appState) {
+      window.appState = { drivers: [], vehicles: [], alcoholLogs: [], truckLogs: [], maintenanceLogs: [], billingImports: [], routes: [] };
+    }
+    return window.appState;
   }
 
   function getGasEndpoint() {
@@ -925,7 +928,8 @@
     const qFuel = filterFuel || (fInput ? fInput.value : '');
     const qStatus = filterStatus || (stInput ? stInput.value : '');
 
-    const vehicles = appState.vehicles || [];
+    const st = getAppStateObj();
+    const vehicles = (st && st.vehicles) || [];
     const filtered = vehicles.filter((v) => {
       const drv = findDriverForVehicle(v);
       const text = `${v.fleetId || ''} ${v.plate || ''} ${v.province || ''} ${v.brand || ''} ${v.type || ''} ${v.driver || ''} ${drv ? drv.driverId + ' ' + drv.phone : ''}`.toLowerCase();
@@ -1403,7 +1407,8 @@
     const qDept = filterDept || (deptEl ? deptEl.value : '');
     const qStatus = statusFilterEl ? statusFilterEl.value : '';
 
-    const filtered = (appState.drivers || []).filter((d) => {
+    const st = getAppStateObj();
+    const filtered = ((st && st.drivers) || []).filter((d) => {
       const text = `${d.driverId} ${d.driverName} ${d.email} ${d.phone} ${d.vehiclePlate} ${d.appPin}`.toLowerCase();
       const matchText = qText ? text.includes(qText.toLowerCase()) : true;
       const matchDept = qDept ? d.department === qDept : true;
@@ -1652,7 +1657,8 @@
 
   window.syncAllErpFleetAndDriversToCloud = async function () {
     reconcileDriversAndFleet();
-    const vehicles = appState.vehicles || [];
+    const st = getAppStateObj();
+    const vehicles = (st && st.vehicles) || [];
     const drivers = appState.drivers || [];
     Swal.fire({ title: `กำลังซิงค์กองรถ (${vehicles.length} คัน) ↔ พขร. (${drivers.length} ท่าน) ขึ้น Google Sheets...`, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 

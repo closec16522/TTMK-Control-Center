@@ -260,7 +260,84 @@
       if (!entry.skipCloudQueue) {
         flushErrors();
       }
+      if (isBrowserRuntime() && /^(SYNTAX_ERROR|WINDOW_ERROR|PROMISE_REJECTION)$/.test(entry.type)) {
+        showLiveRuntimeErrorBanner(entry);
+      }
       return entry;
+    }
+
+    function openEmergencyDiagnosticsModal() {
+      if (!isBrowserRuntime() || !root.document) return;
+      const bugs = loadQueue(HISTORY_KEY).slice().reverse();
+      if (root.TTMKEnterpriseOps && typeof root.TTMKEnterpriseOps.openPrDrawer === 'function') {
+        root.TTMKEnterpriseOps.openPrDrawer();
+        return;
+      }
+      const existing = root.document.getElementById('ttmkEmergencyBugModal');
+      if (existing) existing.remove();
+      const wrap = root.document.createElement('div');
+      wrap.id = 'ttmkEmergencyBugModal';
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.82);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Sarabun,sans-serif;';
+      const rowsHtml = bugs.slice(0, 25).map((b) =>
+        `<div style="padding:10px;border-radius:10px;background:#1e293b;border-left:4px solid #e11d48;margin-bottom:8px;font-size:12px;color:#f8fafc;">
+          <div style="font-weight:800;color:#fda4af;font-family:monospace;">[${String(b.type || '')}] ${String(b.id || '')} • ${String(b.timestamp || '').slice(0, 19).replace('T', ' ')}</div>
+          <div style="margin-top:4px;font-weight:700;">${String(b.message || '').replace(/</g, '&lt;')}</div>
+          <div style="margin-top:2px;font-size:11px;color:#94a3b8;font-family:monospace;">Source: ${String(b.source || b.url || '-')}:${b.line || 0}:${b.col || 0}</div>
+        </div>`
+      ).join('') || '<div style="color:#4ade80;font-weight:700;">ไม่พบข้อผิดพลาดในระบบ</div>';
+      wrap.innerHTML = `
+        <div style="max-width:680px;width:100%;max-height:84vh;background:#0f172a;border:2px solid #e11d48;border-radius:16px;padding:18px;color:#fff;display:flex;flex-direction:column;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <strong style="font-size:15px;color:#fda4af;">🐞 TTMK Black-Box Bug Report & Runtime Diagnostics (${bugs.length})</strong>
+            <button type="button" onclick="document.getElementById('ttmkEmergencyBugModal').remove()" style="background:#334155;color:#fff;border:none;border-radius:8px;padding:5px 12px;cursor:pointer;font-weight:700;">ปิด</button>
+          </div>
+          <div style="overflow-y:auto;flex:1;">${rowsHtml}</div>
+        </div>
+      `;
+      root.document.body.appendChild(wrap);
+    }
+
+    function showLiveRuntimeErrorBanner(entry) {
+      if (!isBrowserRuntime() || !root.document) return;
+      const mountToast = () => {
+        if (!root.document.body) return;
+        // Update Topbar Bug Pill immediately even if main app script failed to boot!
+        const topBtn = root.document.getElementById('topBugAlertBtn');
+        const topCnt = root.document.getElementById('topBugCountLabel');
+        if (topCnt) {
+          const liveErrs = loadQueue(HISTORY_KEY).filter((x) => x && !/^QA_/.test(String(x.type || '')) && x.resolutionStatus !== 'RESOLVED_V2.5.2');
+          topCnt.textContent = String(liveErrs.length);
+          topCnt.className = 'px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono font-extrabold animate-pulse';
+        }
+        if (topBtn) {
+          topBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 border border-rose-400 transition';
+        }
+
+        let bar = root.document.getElementById('ttmkLiveErrorToastBar');
+        if (!bar) {
+          bar = root.document.createElement('div');
+          bar.id = 'ttmkLiveErrorToastBar';
+          bar.style.cssText = 'position:fixed;bottom:14px;right:14px;z-index:99998;max-width:420px;background:#881337;color:#fff;border:2px solid #fb7185;border-radius:14px;padding:10px 14px;box-shadow:0 12px 30px rgba(0,0,0,0.45);font-family:Sarabun,sans-serif;font-size:12.5px;';
+          root.document.body.appendChild(bar);
+        }
+        const safeMsg = String(entry.message || '').replace(/</g, '&lt;').slice(0, 140);
+        const locInfo = entry.line ? ` (บรรทัด ${entry.line}:${entry.col || 0})` : '';
+        bar.innerHTML = `
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+            <div>
+              <div style="font-weight:800;color:#fecdd3;">🐞 Bug Report ดักจับ Error อัตโนมัติแล้ว (${entry.type})</div>
+              <div style="margin-top:3px;color:#ffe4e6;word-break:break-word;">${safeMsg}${locInfo}</div>
+              <div style="margin-top:6px;display:flex;gap:8px;">
+                <button type="button" onclick="window.TTMK_TELEMETRY.openEmergencyDiagnosticsModal()" style="background:#fff;color:#881337;border:none;border-radius:7px;padding:3px 9px;font-weight:800;font-size:11.5px;cursor:pointer;">เปิดดู Bug Report</button>
+                <span style="font-size:11px;color:#fda4af;align-self:center;">ซิงก์เข้า Bug_Logs อัตโนมัติ</span>
+              </div>
+            </div>
+            <button type="button" onclick="this.closest('#ttmkLiveErrorToastBar').remove()" style="background:transparent;border:none;color:#fecdd3;font-size:16px;cursor:pointer;line-height:1;">&times;</button>
+          </div>
+        `;
+      };
+      if (root.document.body) mountToast();
+      else root.addEventListener('DOMContentLoaded', mountToast, { once: true });
     }
 
     /**
@@ -523,7 +600,7 @@
       if (hooksInstalled || !root || typeof root.addEventListener !== 'function') return;
       hooksInstalled = true;
 
-      // 1) Uncaught JS Errors + Capture-phase Broken Resource/Asset Detection (IMG / SCRIPT / LINK)
+      // 1) Uncaught JS Errors (including parse-time SyntaxError in subsequent <script> tags!) + Broken Resource Detection
       root.addEventListener('error', (e) => {
         if (!e) return;
         const target = e.target || e.srcElement;
@@ -539,14 +616,34 @@
           }
           return;
         }
-        recordError('WINDOW_ERROR', {
-          message: e.message || 'Uncaught window error',
+        const rawMsg = String(e.message || (e.error && e.error.message) || 'Uncaught window error');
+        const isSyntax = /SyntaxError/i.test(rawMsg) || (e.error && e.error.name === 'SyntaxError');
+        recordError(isSyntax ? 'SYNTAX_ERROR' : 'WINDOW_ERROR', {
+          message: rawMsg,
           source: e.filename || '',
           line: e.lineno || 0,
           col: e.colno || 0,
-          __dedupKey: `${e.filename || ''}:${e.lineno || 0}:${e.message || ''}`
+          __dedupKey: `${e.filename || ''}:${e.lineno || 0}:${rawMsg}`
         });
       }, true);
+
+      // 1.1) Belt-and-suspenders window.onerror hook for cross-script parse-time SyntaxErrors
+      const prevOnError = typeof root.onerror === 'function' ? root.onerror : null;
+      root.onerror = function (message, source, lineno, colno, errorObj) {
+        const msgStr = String(message || (errorObj && errorObj.message) || 'Script error');
+        const isSyntax = /SyntaxError/i.test(msgStr) || (errorObj && errorObj.name === 'SyntaxError');
+        recordError(isSyntax ? 'SYNTAX_ERROR' : 'WINDOW_ERROR', {
+          message: msgStr,
+          source: String(source || ''),
+          line: Number(lineno) || 0,
+          col: Number(colno) || 0,
+          __dedupKey: `${source || ''}:${lineno || 0}:${msgStr}`
+        });
+        if (prevOnError) {
+          try { return prevOnError.apply(this, arguments); } catch (_) {}
+        }
+        return false;
+      };
 
       // 2) Unhandled Promise Rejections (including Camera NotAllowedError / NotReadableError)
       root.addEventListener('unhandledrejection', (e) => {
@@ -801,6 +898,7 @@
       recordError,
       reportUserIssue,
       openUserIssueModal,
+      openEmergencyDiagnosticsModal,
       flushErrors,
       pullRemoteBugLogs,
       getLastPullTimestamp,

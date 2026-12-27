@@ -8,6 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="mobile-web-app-capable" content="yes">
   <title>TTMK Mobile - Driver Edition | หจก. ทั่วไทยขนส่งมงคล</title>
+  <!-- Pre-Boot Black-Box Bug Report & SyntaxError Telemetry -->
+  <script src="./js/ttmk-telemetry-pr.js"></script>
 
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f172a'/%3E%3Ctext x='50' y='64' font-family='sans-serif' font-size='34' font-weight='900' fill='%2338bdf8' text-anchor='middle'%3ETTMK%3C/text%3E%3C/svg%3E">
@@ -1205,8 +1207,7 @@
   <!-- Off-screen Corporate A4 PDF Render Staging -->
   <div id="pdf-render-staging" aria-hidden="true"></div>
 
-  <!-- Enterprise Telemetry, PR Gate, RBAC Guard & OTA Bundle Updater (Bundled locally inside APK & WebApp + OTA Fallback for Legacy APKs) -->
-  <script src="./js/ttmk-telemetry-pr.js"></script>
+  <!-- Enterprise Telemetry, PR Gate, RBAC Guard & OTA Bundle Updater -->
   <script src="./js/ttmk-rbac-updater.js"></script>
   <script>
     window.TTMK_VERSION_URL = './version.json';
