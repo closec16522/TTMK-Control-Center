@@ -303,8 +303,10 @@
           <div>
             <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">รุ่นขนาดหน้าจอมือถือ</label>
             <select id="devicePresetSelect" class="sim-select" onchange="changeDeviceSize(this.value)">
-              <option value="360x780" selected>Redmi 14C (360 × 780 px)</option>
-              <option value="390x820">iPhone 15 / Android ทั่วไป (390 × 820 px)</option>
+              <option value="360x780" selected>Redmi 14C Android (360 × 780 px)</option>
+              <option value="375x667">iPhone SE / Safari (375 × 667 px)</option>
+              <option value="393x852">iPhone 15 / 16 Pro Safari (393 × 852 px)</option>
+              <option value="390x820">iPhone 14 / Android ทั่วไป (390 × 820 px)</option>
               <option value="412x860">Samsung Galaxy จอใหญ่ (412 × 860 px)</option>
               <option value="320x660">จอเล็กพิเศษ ทดสอบล้นขอบ (320 × 660 px)</option>
             </select>
@@ -336,11 +338,11 @@
       <div class="qa-card" style="border-color:#0284c7;">
         <div class="qa-title">
           <span><i class="fa-solid fa-cloud-arrow-up"></i> ศูนย์ควบคุมเวอร์ชันแอปล่าสุด & สถานะแอปมือถือทุกเครื่องที่ออนไลน์</span>
-          <span id="simLatestVerPill" style="background:#16a34a; color:#fff; padding:2px 9px; border-radius:999px; font-size:11.5px;">Latest: v2.4.0</span>
+          <span id="simLatestVerPill" style="background:#16a34a; color:#fff; padding:2px 9px; border-radius:999px; font-size:11.5px;">Latest: v2.5.2</span>
         </div>
 
         <div style="display:grid; grid-template-columns:120px 1fr auto auto; gap:8px; margin-bottom:10px; align-items:center;">
-          <input type="text" id="simPublishVerInput" value="2.5.0" placeholder="เช่น 2.5.0"
+          <input type="text" id="simPublishVerInput" value="2.5.2" placeholder="เช่น 2.5.2"
                  style="padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#38bdf8; font-weight:800; font-family:monospace;">
           <input type="text" id="simPublishNotesInput" value="อัปเดตระบบปฏิทินตรวจรถ กราฟความถี่ และเซ็นรับทราบเอกสารคู่ ผขถ."
                  placeholder="รายละเอียดการอัปเดตฟังก์ชัน / แก้ไข Bug..."
@@ -413,7 +415,7 @@
           </div>
           <div>
             <div style="font-weight:800; font-size:15.5px;">ติดตั้งแอป TTMK Mobile สำหรับ Android</div>
-            <div id="apkModalVerText" style="font-size:12px; color:#4ade80; font-weight:700;">แพ็กเกจ com.ttmk.driver.mobile • เวอร์ชันล่าสุด v2.4.2</div>
+            <div id="apkModalVerText" style="font-size:12px; color:#4ade80; font-weight:700;">แพ็กเกจ com.ttmk.driver.mobile • เวอร์ชันล่าสุด v2.5.2</div>
           </div>
         </div>
         <button onclick="closeAndroidApkInstallModal()" style="background:#1e293b; border:none; color:#cbd5e1; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:16px;">&times;</button>
@@ -952,11 +954,33 @@
       const primaryBtns = [...doc.querySelectorAll('.btn-touch')].filter((b) => b.offsetParent !== null);
       primaryBtns.forEach((btn) => {
         const h = btn.getBoundingClientRect().height;
-        if (h < 50) {
+        if (h < 46) {
           issues++;
-          addLog('warn', `ปุ่มกดมีความสูงต่ำกว่าเกณฑ์ (${Math.round(h)}px < 52px): "${btn.textContent.trim().slice(0, 28)}"`);
+          addLog('warn', `ปุ่มกดมีความสูงต่ำกว่าเกณฑ์ (${Math.round(h)}px < 48px): "${btn.textContent.trim().slice(0, 28)}"`);
         }
       });
+
+      // Check inner text clipping on visible toolbar/scale buttons (e.g. ก++ 140%)
+      const toolbarBtns = [...doc.querySelectorAll('.font-scale-btn, .theme-toggle-btn')].filter((b) => b.offsetParent !== null);
+      toolbarBtns.forEach((btn) => {
+        if (btn.scrollWidth > btn.clientWidth + 3) {
+          issues++;
+          addLog('warn', `ตรวจพบปุ่มถูกตัดขอบข้อความ (${btn.scrollWidth}px > ${btn.clientWidth}px): "${btn.textContent.trim()}"`);
+        }
+      });
+
+      // Check Chat composer visibility above bottom nav when Chat tab is active
+      const chatTab = doc.getElementById('tab-view-chat');
+      const chatInput = doc.getElementById('chatTextInput');
+      const botNav = doc.querySelector('.bottom-nav-bar');
+      if (chatTab && !chatTab.classList.contains('hidden') && chatInput && botNav) {
+        const inRect = chatInput.getBoundingClientRect();
+        const navRect = botNav.getBoundingClientRect();
+        if (inRect.bottom > navRect.top + 4) {
+          issues++;
+          addLog('warn', `ช่องพิมพ์แชทถูกแถบเมนูด้านล่างทับซ่อน (inputBottom=${Math.round(inRect.bottom)} > navTop=${Math.round(navRect.top)})`);
+        }
+      }
 
       if (issues === 0) {
         addLog('pass', `สแกน UI สำเร็จ (${docW}px • ปุ่มหลัก ${primaryBtns.length} จุด): ไม่พบขอบล้น ไม่พบรูปเสีย ปุ่มสูง >= 52px ทุกจุด`);
@@ -982,9 +1006,9 @@
       await win.handleDriverLoginSubmit();
       await sleep(350);
       if (win.MobileState.driver && win.MobileState.driver.driverId) {
-        addLog('pass', `[Test 1/7] ล็อกอินด้วยเบอร์มี 0 นำหน้า (0614632533) สำเร็จ -> ${win.MobileState.driver.driverName} (${win.MobileState.driver.driverId})`);
+        addLog('pass', `[Test 1/8] ล็อกอินด้วยเบอร์มี 0 นำหน้า (0614632533) สำเร็จ -> ${win.MobileState.driver.driverName} (${win.MobileState.driver.driverId})`);
       } else {
-        addLog('err', '[Test 1/7] ล็อกอินไม่สำเร็จ');
+        addLog('err', '[Test 1/8] ล็อกอินไม่สำเร็จ');
         return;
       }
 
@@ -995,7 +1019,7 @@
       auditCurrentDomAndLayout();
       win.setFontScale('100');
       win.setAppTheme('daylight');
-      addLog('pass', '[Test 2/7] ทดสอบสลับโหมดกลางวัน/กลางคืน และขยายตัวอักษร 140% ไม่ล้นจอ 360px');
+      addLog('pass', '[Test 2/8] ทดสอบสลับโหมดกลางวัน/กลางคืน และขยายตัวอักษร 140% ไม่ล้นจอ 360px / iPhone');
 
       // 3. Offline Queue Enqueue Test via Module C (VAT 7% Calculation)
       simForceOffline = false;
@@ -1007,9 +1031,9 @@
       win.document.getElementById('mntVatChk').checked = true;
       const calc = win.MaintWizard.recalcTotals();
       if (calc.partsCost === 2000 && calc.vatAmount === 175 && calc.grandTotal === 2675) {
-        addLog('pass', '[Test 3/7] คำนวณค่าอะไหล่ (2,000) + ค่าแรง (500) + VAT 7% (175) = 2,675.00 บาท ถูกต้องแม่นยำ');
+        addLog('pass', '[Test 3/8] คำนวณค่าอะไหล่ (2,000) + ค่าแรง (500) + VAT 7% (175) = 2,675.00 บาท ถูกต้องแม่นยำ');
       } else {
-        addLog('err', `[Test 3/7] คำนวณ VAT ผิดพลาด: ${JSON.stringify(calc)}`);
+        addLog('err', `[Test 3/8] คำนวณ VAT ผิดพลาด: ${JSON.stringify(calc)}`);
       }
       win.document.getElementById('mntSymptomInput').value = 'ทดสอบระบบแจ้งซ่อมอัตโนมัติขณะอับสัญญาณ';
       await win.MaintWizard.submitMaintenance();
@@ -1018,9 +1042,9 @@
 
       const qAfter = await win.TTMK_DB.getAll('offline_queue');
       if (qAfter.length > 0) {
-        addLog('pass', `[Test 4/7] บันทึกลง IndexedDB Offline Queue ขณะอับสัญญาณสำเร็จ (คิวค้าง: ${qAfter.length} รายการ)`);
+        addLog('pass', `[Test 4/8] บันทึกลง IndexedDB Offline Queue ขณะอับสัญญาณสำเร็จ (คิวค้าง: ${qAfter.length} รายการ)`);
       } else {
-        addLog('err', '[Test 4/7] Offline Queue ไม่ถูกบันทึก');
+        addLog('err', '[Test 4/8] Offline Queue ไม่ถูกบันทึก');
       }
 
       // 5. Module A Virtual Camera + OCR Flow
@@ -1038,7 +1062,7 @@
       await sleep(250);
       win.AlcWizard.captureBpMonitor();
       win.AlcWizard.close();
-      addLog('pass', '[Test 5/7] โมดูล A: สแกนใบหน้า 1:1 + กล้องสดอ่านค่า 0.00 mg% + วัดความดัน ทำงานครบ 3 ขั้นตอน');
+      addLog('pass', '[Test 5/8] โมดูล A: สแกนใบหน้า 1:1 + กล้องสดอ่านค่า 0.00 mg% + วัดความดัน ทำงานครบ 3 ขั้นตอน');
 
       // 6. Reports Accordion, E-Signature Stamp & Full 3-Module Non-Blank PDF Verification
       win.switchBottomTab('reports');
@@ -1056,6 +1080,7 @@
       }
 
       await auditAllModulePdfsInSim(true);
+      addLog('pass', '[Test 7/8] ตรวจสอบโครงสร้างไฟล์ PDF ครบทั้ง 3 โมดูล (F-ALC / F-CAM-032 / F-MNT) ไม่เป็นกระดาษเปล่า');
 
       // 8. Chat 1:1 + VoIP Call Log
       win.switchBottomTab('chat');

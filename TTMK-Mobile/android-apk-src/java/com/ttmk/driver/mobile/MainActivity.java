@@ -10,7 +10,9 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -63,6 +65,8 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private File pendingCameraPhotoFile = null;
+    private Uri pendingCameraPhotoUri = null;
     private File pendingApkToInstall = null;
     private volatile boolean updateInProgress = false;
 
@@ -212,11 +216,52 @@ public class MainActivity extends Activity {
                     filePathCallback.onReceiveValue(null);
                 }
                 filePathCallback = callback;
+                pendingCameraPhotoFile = null;
+                pendingCameraPhotoUri = null;
                 try {
-                    Intent intent = params.createIntent();
-                    startActivityForResult(intent, REQ_FILE_CHOOSER);
+                    boolean wantsImage = params.isCaptureEnabled();
+                    String[] accepts = params.getAcceptTypes();
+                    if (accepts != null) {
+                        for (String a : accepts) {
+                            if (a != null && (a.contains("image") || a.isEmpty())) {
+                                wantsImage = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    Intent camIntent = null;
+                    if (wantsImage && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        File camDir = new File(getCacheDir(), "camera_captures");
+                        if (!camDir.exists()) camDir.mkdirs();
+                        String fname = "ttmk_cam_" + System.currentTimeMillis() + ".jpg";
+                        pendingCameraPhotoFile = new File(camDir, fname);
+                        pendingCameraPhotoUri = Uri.parse("content://" + ApkUpdateProvider.AUTHORITY + "/camera/" + fname);
+
+                        camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        camIntent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraPhotoUri);
+                        camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        if (camIntent.resolveActivity(getPackageManager()) == null) {
+                            camIntent = null;
+                        }
+                    }
+
+                    Intent pickerIntent = params.createIntent();
+                    if (camIntent != null && params.isCaptureEnabled()) {
+                        Intent chooser = Intent.createChooser(pickerIntent, "ถ่ายภาพสด หรือ เลือกรูปหลักฐาน");
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] { camIntent });
+                        startActivityForResult(chooser, REQ_FILE_CHOOSER);
+                    } else if (camIntent != null) {
+                        Intent chooser = Intent.createChooser(pickerIntent, "เลือกแหล่งที่มาของรูปภาพ");
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] { camIntent });
+                        startActivityForResult(chooser, REQ_FILE_CHOOSER);
+                    } else {
+                        startActivityForResult(pickerIntent, REQ_FILE_CHOOSER);
+                    }
                 } catch (Exception e) {
                     filePathCallback = null;
+                    pendingCameraPhotoFile = null;
+                    pendingCameraPhotoUri = null;
                     return false;
                 }
                 return true;
@@ -589,9 +634,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQ_FILE_CHOOSER && filePathCallback != null) {
-            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            Uri[] results = null;
+            if (resultCode == Activity.RESULT_OK) {
+                if (pendingCameraPhotoFile != null && pendingCameraPhotoFile.exists() && pendingCameraPhotoFile.length() > 0 &&
+                    (data == null || data.getData() == null)) {
+                    results = new Uri[] { pendingCameraPhotoUri };
+                } else {
+                    results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                    if ((results == null || results.length == 0) &&
+                        pendingCameraPhotoFile != null && pendingCameraPhotoFile.exists() && pendingCameraPhotoFile.length() > 0) {
+                        results = new Uri[] { pendingCameraPhotoUri };
+                    }
+                }
+            }
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
+            pendingCameraPhotoFile = null;
+            pendingCameraPhotoUri = null;
         } else if (requestCode == REQ_UNKNOWN_SOURCES && pendingApkToInstall != null) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
                 launchApkPackageInstaller(pendingApkToInstall);
@@ -611,23 +670,54 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            handleSmartBackNavigation();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
     public void onBackPressed() {
+        handleSmartBackNavigation();
+    }
+
+    private void handleSmartBackNavigation() {
         if (webView != null) {
-            webView.evaluateJavascript(
-                "(function(){ var openM = document.querySelector('.fullscreen-modal.active'); if(openM){ openM.classList.remove('active'); if(window.LiveCam) LiveCam.stop(); return 'CLOSED_MODAL'; } return 'NONE'; })()",
-                new ValueCallback<String>() {
-                    @Override
-                    public void onReceiveValue(String value) {
-                        if (value == null || !value.contains("CLOSED_MODAL")) {
-                            if (webView.canGoBack()) {
-                                webView.goBack();
-                            } else {
-                                MainActivity.super.onBackPressed();
-                            }
+            String js = "(function(){"
+                + "if(window.Swal && typeof Swal.isVisible==='function' && Swal.isVisible()){ Swal.close(); return 'CLOSED_SWAL'; }"
+                + "var voip=document.getElementById('modal-voip-call');"
+                + "if(voip && voip.classList.contains('active') && window.VoipEngine){ VoipEngine.hangupCall(true); return 'CLOSED_VOIP'; }"
+                + "var modals=Array.prototype.slice.call(document.querySelectorAll('.fullscreen-modal.active, .fullscreen-modal.open'));"
+                + "if(modals.length>0){"
+                + "  modals.sort(function(a,b){"
+                + "    var za=parseInt(window.getComputedStyle(a).zIndex,10)||80;"
+                + "    var zb=parseInt(window.getComputedStyle(b).zIndex,10)||80;"
+                + "    return za-zb;"
+                + "  });"
+                + "  var topM=modals[modals.length-1];"
+                + "  topM.classList.remove('active'); topM.classList.remove('open');"
+                + "  if(window.LiveCam) LiveCam.stop();"
+                + "  return 'CLOSED_MODAL';"
+                + "}"
+                + "if(window.MobileState && MobileState.driver && MobileState.activeTab && MobileState.activeTab!=='home' && typeof switchBottomTab==='function'){"
+                + "  switchBottomTab('home'); return 'SWITCHED_HOME';"
+                + "}"
+                + "return 'NONE';"
+                + "})()";
+            webView.evaluateJavascript(js, new ValueCallback<String>() {
+                @Override
+                public void onReceiveValue(String value) {
+                    if (value == null || (!value.contains("CLOSED_") && !value.contains("SWITCHED_HOME"))) {
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            MainActivity.super.onBackPressed();
                         }
                     }
                 }
-            );
+            });
         } else {
             super.onBackPressed();
         }

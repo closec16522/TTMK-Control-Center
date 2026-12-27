@@ -1100,28 +1100,33 @@
         z-index: 5;
       }
 
-      /* Right ToolRail matching ToolRail.kt */
+      /* Right ToolRail matching ToolRail.kt (Compact so Redo/ทำซ้ำ never clips on 1280x800 or iPhone) */
       .tc-tool-rail {
         background: var(--tc-paper);
         border: 1.5px solid var(--tc-grid-line);
         border-radius: 14px;
-        padding: 8px 6px;
+        padding: 6px 5px;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 7px;
+        gap: 4px;
+        max-height: calc(100dvh - 160px);
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
       }
       @media (max-width: 1024px) {
         .tc-tool-rail {
           flex-direction: row;
           flex-wrap: wrap;
           justify-content: center;
+          max-height: none;
         }
       }
       .tc-tool-btn {
-        width: 48px;
-        height: 48px;
-        border-radius: 12px;
+        width: 46px;
+        height: 41px;
+        flex-shrink: 0;
+        border-radius: 10px;
         border: 1.5px solid var(--tc-tool-border);
         background: var(--tc-tool-bg);
         color: var(--tc-ink);
@@ -1131,7 +1136,7 @@
         justify-content: center;
         gap: 1px;
         cursor: pointer;
-        font-size: 0.60rem;
+        font-size: 0.58rem;
         font-weight: 800;
         transition: all 0.14s;
       }

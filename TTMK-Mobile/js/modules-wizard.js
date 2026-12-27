@@ -32,17 +32,28 @@ const LiveCam = {
     }
 
     try {
-      const constraints = {
-        audio: false,
-        video: {
-          facingMode: { ideal: facing },
-          width: { ideal: 1280 },
-          height: { ideal: 960 }
+      const constraintProfiles = [
+        { audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } } },
+        { audio: false, video: { facingMode: facing } },
+        { audio: false, video: true }
+      ];
+      let acquired = null;
+      let lastCamErr = null;
+      for (const c of constraintProfiles) {
+        try {
+          acquired = await navigator.mediaDevices.getUserMedia(c);
+          if (acquired) break;
+        } catch (ce) {
+          lastCamErr = ce;
+          // Only retry relaxed constraints on OverconstrainedError / NotFoundError (common on iOS Safari)
+          if (ce && (ce.name === 'NotAllowedError' || ce.name === 'SecurityError')) break;
         }
-      };
-      this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+      }
+      if (!acquired) throw (lastCamErr || new Error('Camera unavailable'));
+      this.stream = acquired;
       videoEl.srcObject = this.stream;
       videoEl.setAttribute('playsinline', 'true');
+      videoEl.setAttribute('webkit-playsinline', 'true');
       videoEl.muted = true;
       await videoEl.play();
       return true;

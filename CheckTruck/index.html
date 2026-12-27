@@ -2,9 +2,9 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>TTMK 3D Digital Twin - ระบบตรวจสภาพรถบรรทุก 6 ล้อ มาตรฐาน F-CAM-032_r3</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%200%22%20100%22%20100%22><text y=%22.9em%22 font-size=%2290%22>🚛</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%200%20100%20100%22><text y=%22.9em%22 font-size=%2290%22>🚛</text></svg>">
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -49,11 +49,23 @@
   </script>
 
   <style>
+    html {
+      height: -webkit-fill-available;
+      -webkit-text-size-adjust: 100%;
+    }
     body {
       background-color: #1e293b;
+      min-height: 100vh;
+      min-height: -webkit-fill-available;
+      min-height: 100dvh;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
       overflow-x: hidden;
       user-select: none;
       -webkit-tap-highlight-color: transparent;
+    }
+    @supports (-webkit-touch-callout: none) {
+      input, select, textarea { font-size: max(16px, 1rem) !important; }
     }
     #canvas-container {
       position: absolute;
@@ -649,7 +661,7 @@
   <canvas id="hiddenSnapshotCanvas" class="hidden"></canvas>
 
   <footer class="relative z-20 hud-glass border-t border-cyan-900/40 py-2 px-4 text-center text-xs font-mono text-slate-400">
-    &copy; copyright , Mr.Taweesak.kom (0623285963)
+    &copy; copyright , Mr.Taweesak.kom (062-3285963)
   </footer>
 
   <script>

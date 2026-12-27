@@ -36,10 +36,27 @@ function setAppTheme(themeName) {
     } else {
       icon.className = 'fa-solid fa-sun';
       icon.style.color = '#d97706';
-      label.textContent = 'โหมดกลางวันคมชัด';
+      label.textContent = 'โหมดกลางวัน';
     }
   }
 }
+
+// Dynamic VisualViewport Height Sync for iPhone Safari (Address bar + Virtual Keyboard)
+(function syncSafariDynamicViewportHeight() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const applyVh = () => {
+    const h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+    if (h > 200) {
+      document.documentElement.style.setProperty('--app-vh', `${Math.round(h)}px`);
+    }
+  };
+  applyVh();
+  window.addEventListener('resize', applyVh, { passive: true });
+  window.addEventListener('orientationchange', () => setTimeout(applyVh, 150), { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', applyVh, { passive: true });
+  }
+})();
 
 function setFontScale(scaleStr) {
   document.documentElement.setAttribute('data-font-scale', scaleStr);
@@ -436,7 +453,9 @@ function switchBottomTab(tabName) {
     const box = document.getElementById('chatMessagesBox');
     if (box) box.scrollTop = box.scrollHeight;
   }
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const scrollContainer = document.querySelector('.main-scroll-area');
+  if (scrollContainer) scrollContainer.scrollTop = 0;
+  window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 function renderDriverHeaderAndProfile() {
@@ -476,9 +495,26 @@ function renderDriverHeaderAndProfile() {
 
   const plateSel = document.getElementById('profVehicleSelect');
   if (plateSel) {
-    const allPlates = [...TTMK_FLEET.map((f) => f.plate)];
-    if (drv.vehiclePlate && !allPlates.includes(drv.vehiclePlate)) allPlates.unshift(drv.vehiclePlate);
-    plateSel.innerHTML = allPlates.map((p) => `<option value="${p}" ${p === drv.vehiclePlate ? 'selected' : ''}>${p}</option>`).join('');
+    const normPlateKey = (s) => String(s || '').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
+    const seenKeys = new Map();
+    const candidates = [...TTMK_FLEET.map((f) => f.plate)];
+    if (drv.vehiclePlate && drv.vehiclePlate !== '-') candidates.unshift(drv.vehiclePlate);
+    candidates.forEach((p) => {
+      const cleanP = String(p || '').trim();
+      if (!cleanP || cleanP === '-' || /^\d{11,15}$/.test(cleanP.replace(/\s+/g, ''))) return;
+      const k = normPlateKey(cleanP);
+      if (!k) return;
+      // Prefer fuller plate string with province (e.g. "72-8297 สระบุรี" over "72-8297")
+      if (!seenKeys.has(k) || cleanP.length > seenKeys.get(k).length) {
+        seenKeys.set(k, cleanP);
+      }
+    });
+    const drvPlateKey = normPlateKey(drv.vehiclePlate);
+    const dedupedPlates = Array.from(seenKeys.values());
+    plateSel.innerHTML = dedupedPlates.map((p) => {
+      const isSelected = p === drv.vehiclePlate || (drvPlateKey && normPlateKey(p) === drvPlateKey);
+      return `<option value="${p}" ${isSelected ? 'selected' : ''}>${p}</option>`;
+    }).join('');
   }
 }
 
@@ -620,6 +656,7 @@ async function updateHomeReadinessCards() {
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const todayPrefix = formatThaiDateTime(now).split(' ')[0];
   const myToday = all.filter((r) =>
+    !String(r.id || '').includes('-SEED-') &&
     String(r.driverId || '').toUpperCase() === String(MobileState.driver.driverId || '').toUpperCase() &&
     (r.dateIso === todayIso || String(r.timestampText || '').startsWith(todayPrefix))
   );

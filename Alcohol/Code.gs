@@ -763,7 +763,7 @@ function doGet(e) {
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
     extV2Supported: true,
-    enterpriseVersion: "2.5.1",
+    enterpriseVersion: "2.5.2",
     system: "ระบบบริหารจัดการขนส่งและตรวจวัดความพร้อมพนักงาน หจก. ทั่วไทยขนส่งมงคล",
     owner: "Mr.Taweesak.kom (062-3285963)",
     status: "Service is online"
@@ -2727,7 +2727,7 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
     var vId = PropertiesService.getScriptProperties().getProperty("VAULT_SPREADSHEET_ID") || "";
     return {
       success: true,
-      version: "2.5.1",
+      version: "2.5.2",
       vaultIsolated: Boolean(vId),
       driveSharePolicy: (typeof getSystemConfig === "function") ? getSystemConfig("DRIVE_SHARE_POLICY", "PRIVATE") : "PRIVATE"
     };

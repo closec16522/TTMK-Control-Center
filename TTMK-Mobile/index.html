@@ -43,16 +43,16 @@
           </div>
         </div>
 
-        <div style="display:flex; align-items:center; gap:0.3rem;">
-          <button type="button" id="btnTopUpdateApp" class="theme-toggle-btn" onclick="AppVersionUpdater.checkAndPromptUpdate(true)" title="ตรวจสอบอัปเดตแอปเวอร์ชันล่าสุด" style="padding:0.28rem 0.5rem; font-size:0.78rem;">
+        <div style="display:flex; align-items:center; gap:0.25rem; flex-shrink:0;">
+          <button type="button" id="btnTopUpdateApp" class="theme-toggle-btn" onclick="AppVersionUpdater.checkAndPromptUpdate(true)" title="ตรวจสอบอัปเดตแอปเวอร์ชันล่าสุด" style="padding:0.25rem 0.45rem; font-size:0.76rem;">
             <i class="fa-solid fa-cloud-arrow-down" style="color:#16a34a;"></i>
-            <span id="btnTopUpdateLabel">v2.5.1</span>
+            <span id="btnTopUpdateLabel">v2.5.2</span>
           </button>
-          <button type="button" class="theme-toggle-btn" onclick="openTroubleshootingWizard()" title="คู่มือแก้ปัญหากล้อง/สแกนหน้า" style="padding:0.28rem 0.5rem; font-size:0.78rem;">
+          <button type="button" class="theme-toggle-btn" onclick="openTroubleshootingWizard()" title="คู่มือแก้ปัญหากล้อง/สแกนหน้า" style="padding:0.25rem 0.45rem; font-size:0.76rem;">
             <i class="fa-solid fa-camera" style="color:#0284c7;"></i>
             <span>ช่วยกล้อง</span>
           </button>
-          <button type="button" class="theme-toggle-btn" onclick="window.TTMK_TELEMETRY && window.TTMK_TELEMETRY.openUserIssueModal('TTMK-Mobile')" title="แจ้งปัญหาการใช้งานเข้าศูนย์ควบคุม (Bug_Logs)" style="padding:0.28rem 0.45rem; font-size:0.78rem;">
+          <button type="button" class="theme-toggle-btn" onclick="window.TTMK_TELEMETRY && window.TTMK_TELEMETRY.openUserIssueModal('TTMK-Mobile')" title="แจ้งปัญหาการใช้งานเข้าศูนย์ควบคุม (Bug_Logs)" style="padding:0.25rem 0.42rem; font-size:0.76rem;">
             <i class="fa-solid fa-bug" style="color:#e11d48;"></i>
           </button>
         </div>
@@ -60,15 +60,15 @@
 
       <!-- Theme Switcher (High-Contrast Daylight / Night Shift) + 3-Level Font Scaling -->
       <div class="a11y-controls-strip">
-        <button type="button" class="theme-toggle-btn" onclick="toggleAppTheme()" style="padding:0.28rem 0.55rem; font-size:0.8rem;">
+        <button type="button" class="theme-toggle-btn" onclick="toggleAppTheme()" style="padding:0.26rem 0.5rem; font-size:0.78rem;">
           <i id="themeBtnIcon" class="fa-solid fa-sun" style="color:#d97706;"></i>
           <span id="themeBtnLabel">โหมดกลางวัน</span>
         </button>
 
         <div class="font-scale-group" role="group" aria-label="ปรับขนาดตัวอักษร">
-          <button type="button" id="fontScaleBtn_100" class="font-scale-btn active" onclick="setFontScale('100')" style="padding:0.28rem 0.45rem; font-size:0.78rem;">ก 100%</button>
-          <button type="button" id="fontScaleBtn_120" class="font-scale-btn" onclick="setFontScale('120')" style="padding:0.28rem 0.45rem; font-size:0.78rem;">ก+ 120%</button>
-          <button type="button" id="fontScaleBtn_140" class="font-scale-btn" onclick="setFontScale('140')" style="padding:0.28rem 0.45rem; font-size:0.78rem;">ก++ 140%</button>
+          <button type="button" id="fontScaleBtn_100" class="font-scale-btn active" onclick="setFontScale('100')">ก 100%</button>
+          <button type="button" id="fontScaleBtn_120" class="font-scale-btn" onclick="setFontScale('120')">ก+ 120%</button>
+          <button type="button" id="fontScaleBtn_140" class="font-scale-btn" onclick="setFontScale('140')">ก++ 140%</button>
         </div>
       </div>
     </header>
@@ -146,7 +146,7 @@
 
           <!-- Driver Active Shift Header Card -->
           <div class="ent-card" style="display:flex; align-items:center; gap:0.8rem; padding:0.8rem 0.9rem;">
-            <img id="homeDriverAvatar" src="" alt="Master Face" style="width:3.6rem; height:3.6rem; border-radius:0.85rem; object-fit:cover; border:2px solid var(--border-focus); flex-shrink:0;">
+            <img id="homeDriverAvatar" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='24' fill='%230284c7'/%3E%3Ccircle cx='60' cy='46' r='21' fill='%23e0f2fe'/%3E%3Cpath d='M24 106c5-21 20-32 36-32s31 11 36 32' fill='%23e0f2fe'/%3E%3C/svg%3E" alt="Driver" style="width:3.6rem; height:3.6rem; border-radius:0.85rem; object-fit:cover; border:2px solid var(--border-focus); flex-shrink:0;">
             <div style="flex:1; min-width:0;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:0.35rem; flex-wrap:wrap;">
                 <strong id="homeDriverName" style="font-size:1.05rem;">-</strong>
@@ -272,10 +272,13 @@
             </button>
             <div class="ent-accordion-body" style="font-size:0.84rem; color:var(--text-secondary);">
               <ul style="margin:0; padding-left:1.15rem; display:grid; gap:0.4rem;">
-                <li><strong>เมนู 1 แอลกอฮอล์ & ความดัน:</strong> สแกนหน้า 1:1 เป่าแอลกอฮอล์สด (ต้อง 0.00 mg%) และวัดความดัน (&lt; 140/90 mmHg)</li>
-                <li><strong>เมนู 2 ตรวจสภาพรถ 6 ล้อ:</strong> แบบฟอร์มมาตรฐาน SCG F-CAM-032_r3 ครบ 27 ข้อ พร้อมถ่ายรูปเข็มขัด พขร./ผขถ. และกล้องไฟ REC</li>
+                <li><strong>เมนู 1 แอลกอฮอล์ & ความดัน:</strong> สแกนหน้า 1:1 เป่าแอลกอฮอล์สด (ต้อง 0.00 mg% ตรวจได้หลายรอบ/วัน • +1 แต้ม) และวัดความดัน (&lt; 140/90 mmHg)</li>
+                <li><strong>เมนู 2 ตรวจสภาพรถ 6 ล้อ:</strong> แบบฟอร์มมาตรฐาน SCG F-CAM-032_r3 ครบ 27 ข้อ พร้อมถ่ายรูปเข็มขัด พขร./ผขถ. และกล้องไฟ REC (+1 แต้ม/วัน)</li>
                 <li><strong>เมนู 3 แจ้งซ่อม/ส่งบิล:</strong> แจ้งอาการเสีย คำนวณค่าอะไหล่/ค่าแรง VAT 7% และถ่ายรูปใบเสร็จ</li>
                 <li><strong>เมนู 4 & 5 เอกสารและคู่มือ:</strong> อ่านประกาศจากศูนย์ควบคุม ลงชื่อรับทราบ (รองรับเซ็นคู่กับ ผขถ.) และเปิดอ่าน E-Book ความปลอดภัย</li>
+                <li><strong>เมนู 6 ข้อมูลยาง 6 เส้น & สลับยาง:</strong> บันทึกยี่ห้อ/DOT/ความลึกดอกยาง/ลมยาง PSI และถ่ายรูปสดครบ 6 เส้น พร้อมประวัติเปลี่ยน-สลับยาง</li>
+                <li><strong>เมนู 7 ตรวจอุปกรณ์ติดรถ (ทุก 3 เดือน):</strong> ถ่ายรูปครบ 10 หมวด (รถ 4 ด้าน กล้อง กรวย ไฟกระพริบ หมอนรองล้อ เข็มขัด สมุด คู่มือ ถังดับเพลิง กล้องถอยหลัง) รับ +10 แต้ม</li>
+                <li><strong>เมนู 8 คะแนนสะสม & แลกของรางวัล:</strong> ตรวจสอบแต้มสะสมใน Points Ledger และส่งคำขอแลกของรางวัล (ตัดแต้มเมื่อ Admin อนุมัติ)</li>
                 <li><strong>กฎการขับขี่:</strong> จำกัดความเร็วไม่เกิน 80 กม./ชม. ขับต่อเนื่องไม่เกิน 4 ชม. พักอย่างน้อย 30 นาที</li>
               </ul>
             </div>
@@ -310,18 +313,18 @@
             </div>
 
             <!-- Message Input & Photo Attachment Row -->
-            <div style="display:flex; gap:0.4rem; align-items:center; margin-top:0.25rem;">
-              <button type="button" class="btn-touch btn-outline" style="width:52px; padding:0; flex-shrink:0;"
+            <div style="display:flex; gap:0.35rem; align-items:center; margin-top:0.25rem; flex-shrink:0;">
+              <button type="button" class="btn-touch btn-outline" style="width:48px; min-height:48px; padding:0; flex-shrink:0;"
                       onclick="TruckWizard.openDedicatedLiveSnap('chatLivePhoto', 'ถ่ายภาพสดส่งศูนย์ควบคุม', 'environment')" title="ถ่ายภาพสด">
                 <i class="fa-solid fa-camera"></i>
               </button>
-              <label class="btn-touch btn-outline" style="width:52px; padding:0; flex-shrink:0; margin:0;" title="แนบรูปจากเครื่อง">
+              <label class="btn-touch btn-outline" style="width:48px; min-height:48px; padding:0; flex-shrink:0; margin:0;" title="แนบรูปจากเครื่อง">
                 <i class="fa-solid fa-image"></i>
                 <input type="file" accept="image/*" class="hidden" onchange="handleChatGalleryUpload(this)">
               </label>
-              <input type="text" id="chatTextInput" class="ent-input" placeholder="พิมพ์ข้อความถึงศูนย์ควบคุม..."
+              <input type="text" id="chatTextInput" class="ent-input" style="min-height:48px; flex:1 1 auto; min-width:0;" placeholder="พิมพ์ข้อความถึงศูนย์ควบคุม..."
                      onkeydown="if(event.key==='Enter'){event.preventDefault(); sendDriverChatMessage();}">
-              <button type="button" class="btn-touch btn-primary" style="width:58px; padding:0; flex-shrink:0;" onclick="sendDriverChatMessage()">
+              <button type="button" class="btn-touch btn-primary" style="width:52px; min-height:48px; padding:0; flex-shrink:0;" onclick="sendDriverChatMessage()" aria-label="ส่งข้อความ">
                 <i class="fa-solid fa-paper-plane"></i>
               </button>
             </div>
@@ -389,7 +392,7 @@
         <section id="tab-view-profile" class="hidden">
           <div class="ent-card" style="display:flex; align-items:center; gap:0.9rem;">
             <div style="position:relative; flex-shrink:0;">
-              <img id="profAvatarImg" src="" alt="รูปใบหน้าต้นแบบ" style="width:4.6rem; height:4.6rem; border-radius:1rem; object-fit:cover; border:2px solid var(--border-focus);">
+              <img id="profAvatarImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='24' fill='%230284c7'/%3E%3Ccircle cx='60' cy='46' r='21' fill='%23e0f2fe'/%3E%3Cpath d='M24 106c5-21 20-32 36-32s31 11 36 32' fill='%23e0f2fe'/%3E%3C/svg%3E" alt="รูปใบหน้าต้นแบบ" style="width:4.6rem; height:4.6rem; border-radius:1rem; object-fit:cover; border:2px solid var(--border-focus);">
               <button type="button" onclick="TruckWizard.openDedicatedLiveSnap('profileSelfPhoto', 'ถ่ายรูปโปรไฟล์ประจำตัวใหม่', 'user')"
                       title="ถ่ายรูปโปรไฟล์ใหม่"
                       style="position:absolute; right:-4px; bottom:-4px; width:1.85rem; height:1.85rem; border-radius:50%; border:2px solid #fff; background:var(--brand-primary); color:#fff; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:0.78rem;">
@@ -422,7 +425,14 @@
                 </div>
                 <div>
                   <label class="ent-label" for="profEditPinInput">รหัส PIN 4 หลัก</label>
-                  <input type="text" id="profEditPinInput" class="ent-input" inputmode="numeric" maxlength="4" placeholder="4 หลัก">
+                  <div style="position:relative; display:flex; align-items:center;">
+                    <input type="password" id="profEditPinInput" class="ent-input" inputmode="numeric" maxlength="4" placeholder="••••" style="padding-right:2.6rem;">
+                    <button type="button" onclick="const el=document.getElementById('profEditPinInput'); const show=el.type==='password'; el.type=show?'text':'password'; this.querySelector('i').className=show?'fa-solid fa-eye-slash':'fa-solid fa-eye';"
+                            title="แสดง/ซ่อนรหัส PIN"
+                            style="position:absolute; right:0.45rem; background:transparent; border:none; color:var(--text-muted); padding:0.4rem; cursor:pointer;">
+                      <i class="fa-solid fa-eye"></i>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1218,7 +1228,7 @@
       function loadIfMissing(checkFn, file) {
         if (checkFn()) return;
         var s = document.createElement('script');
-        s.src = cdnBase + file + '?v=2.5.1';
+        s.src = cdnBase + file + '?v=2.5.2';
         document.head.appendChild(s);
       }
       loadIfMissing(function() { return Boolean(window.TTMK_POINTS_ENGINE); }, 'ttmk-telemetry-pr.js');

@@ -1,9 +1,7 @@
 {
-    "version":  "2.5.1",
-    "versionCode":  28,
+    "version":  "2.5.2",
     "mandatory":  false,
-    "publishedAt":  "27/12/2026 09:36",
-    "notes":  "v2.5.1: แก้ไขเมนู 6 ยาง 6 เส้น, เมนู 7 ตรวจอุปกรณ์ติดรถ 3 เดือน และเมนู 8 คะแนนสะสมแลกรางวัล ให้เปิดใช้งานและถ่ายภาพสดได้ทั้ง Android App และ WebApp + ซิงก์ ERP กองรถ ↔ พขร. ครบ 100%",
+    "publishedAt":  "27/12/2026 15:07",
     "apkUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
-    "otaBaseUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile"
+    "notes":  "v2.5.2 Unified QA \u0026 Cross-Browser Release: รองรับ iPhone Safari \u0026 ทุกเบราว์เซอร์เต็มรูปแบบ, แก้ช่องแชท/ปุ่มหาย, ปุ่มย้อนกลับและกล้อง Android SDK 35, ซิงก์ยอดกองรถ ERP/ESG 100%, ซ่อนรหัส PIN/PDPA และดึง Bug_Logs จาก Cloud อัตโนมัติ"
 }

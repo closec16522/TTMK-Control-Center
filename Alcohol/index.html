@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>ระบบตรวจวัดแอลกอฮอล์พนักงานขับรถ | หจก. ทั่วไทยขนส่งมงคล</title>
   
   <!-- Tailwind CSS -->
@@ -41,6 +41,19 @@
 
   <!-- Custom CSS -->
   <link rel="stylesheet" href="style.css?v=20260926_03">
+  <style>
+    html { height: -webkit-fill-available; -webkit-text-size-adjust: 100%; }
+    body {
+      min-height: 100vh;
+      min-height: -webkit-fill-available;
+      min-height: 100dvh;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    header.sticky { padding-top: env(safe-area-inset-top, 0px); }
+    @supports (-webkit-touch-callout: none) {
+      input, select, textarea { font-size: max(16px, 1rem) !important; }
+    }
+  </style>
 
   <script>
     // ตรวจสอบรหัสผ่านเจ้าหน้าที่แบบไดนามิกจาก Google Sheet หรือแคช
@@ -843,7 +856,7 @@
   <footer class="bg-slate-900 text-slate-400 text-center py-4 px-4 text-xs border-t border-slate-800 mt-6">
     <div class="max-w-3xl mx-auto space-y-1">
       <p class="font-medium text-slate-300">
-        copyright , Mr.Taweesak.kom (0623285963)
+        copyright , Mr.Taweesak.kom (062-3285963)
       </p>
       <p class="text-[11px] text-slate-500">
         หจก. ทั่วไทยขนส่งมงคล &bull; ระบบตรวจวัดแอลกอฮอล์พนักงานขับรถขนส่ง

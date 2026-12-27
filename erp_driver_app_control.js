@@ -253,12 +253,16 @@
     const masterUrl = d.masterFaceUrl || d.cdnFaceUrl || d.localFaceUrl || '';
     const hasFace = Boolean(d.hasMasterFace || (masterUrl && masterUrl.length > 5));
 
+    // Scrub accidentally entered 11-15 digit Thai Citizen IDs / phone numbers out of Vehicle_Plate (PDPA Data Hygiene)
+    const rawVehPlate = String(d.vehiclePlate || d.plate || '-').trim() || '-';
+    const safeVehPlate = /^\d{11,15}$/.test(rawVehPlate.replace(/[\s-]/g, '')) ? '-' : rawVehPlate;
+
     return Object.assign({}, d, {
       driverId: id,
       driverName: String(d.driverName || d.name || 'ไม่ระบุชื่อ').trim(),
       phone: phoneNorm || String(d.phone || '').trim(),
       email: String(d.email || '').trim(),
-      vehiclePlate: String(d.vehiclePlate || d.plate || '-').trim() || '-',
+      vehiclePlate: safeVehPlate,
       department: String(d.department || 'แผนกขนส่งสินค้าทั่วไป').trim(),
       status: validStatus,
       appPin: String(d.appPin || d.pin || deriveDefaultPin(phoneNorm, id)).trim(),
@@ -965,8 +969,13 @@
             ${linkedDrv ? `<span class="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold border border-indigo-200 dark:border-indigo-800">${esc(linkedDrv.driverId)}</span>` : ''}
           </div>
           ${linkedDrv ? `
-            <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-              โทร: ${esc(formatPhoneReadable(linkedDrv.phone))} • PIN: <strong class="text-blue-600 dark:text-blue-400">${esc(linkedDrv.appPin)}</strong>
+            <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono flex items-center gap-1 flex-wrap">
+              <span>โทร: ${esc(formatPhoneReadable(linkedDrv.phone))} • PIN:</span>
+              <button type="button" onclick="window.toggleErpPinMask(this, '${esc(linkedDrv.appPin || '1234')}')"
+                      title="คลิกเพื่อแสดง/ซ่อนรหัส PIN (PDPA Mask)"
+                      class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400 font-extrabold border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1">
+                <span class="pin-val">••••</span> <i class="fa-solid fa-eye text-[8px] opacity-75"></i>
+              </button>
             </div>
           ` : ''}
           <div class="flex items-center gap-1 mt-0.5">
@@ -1348,6 +1357,20 @@
     });
   };
 
+  window.toggleErpPinMask = function (btnEl, rawPin) {
+    if (!btnEl) return;
+    const valSpan = btnEl.querySelector('.pin-val');
+    const iconEl = btnEl.querySelector('i');
+    if (!valSpan) return;
+    const isMasked = valSpan.textContent === '••••';
+    valSpan.textContent = isMasked ? String(rawPin || '1234') : '••••';
+    if (iconEl) {
+      iconEl.className = isMasked
+        ? 'fa-solid fa-eye-slash text-[8.5px] opacity-90'
+        : 'fa-solid fa-eye text-[8.5px] opacity-75';
+    }
+  };
+
   window.openErpDriverByFleet = function (fleetId) {
     reconcileDriversAndFleet();
     const veh = (appState.vehicles || []).find((v) => String(v.fleetId).toUpperCase() === String(fleetId).toUpperCase());
@@ -1422,8 +1445,13 @@
           </td>
           <td class="py-2.5 px-3 text-slate-600 dark:text-slate-400 text-[11px]">
             <div>${esc(d.email || '-')}</div>
-            <div class="mt-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">
-              PIN เข้าแอป: <span class="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800">${esc(d.appPin || '1234')}</span>
+            <div class="mt-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-400 font-bold flex items-center gap-1">
+              <span>PIN เข้าแอป:</span>
+              <button type="button" onclick="window.toggleErpPinMask(this, '${esc(d.appPin || '1234')}')"
+                      title="คลิกเพื่อแสดง/ซ่อนรหัส PIN (PDPA Mask)"
+                      class="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800 inline-flex items-center gap-1">
+                <span class="pin-val">••••</span> <i class="fa-solid fa-eye text-[8.5px] opacity-75"></i>
+              </button>
             </div>
           </td>
           <td class="py-2.5 px-3 font-mono">

@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>แจ้งซ่อมบำรุงรถ 6 ล้อ | TTMK Driver</title>
   
   <!-- Favicon -->
@@ -23,9 +23,21 @@
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
   <style>
+    html { height: -webkit-fill-available; -webkit-text-size-adjust: 100%; }
     body {
-      font-family: 'Prompt', sans-serif;
+      font-family: 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      min-height: -webkit-fill-available;
+      min-height: 100dvh;
+      padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px));
       -webkit-tap-highlight-color: transparent;
+    }
+    header.sticky {
+      padding-top: calc(0.625rem + env(safe-area-inset-top, 0px));
+      -webkit-backdrop-filter: blur(12px);
+    }
+    @supports (-webkit-touch-callout: none) {
+      input, select, textarea { font-size: max(16px, 1rem) !important; }
     }
     .font-digital {
       font-family: 'Chakra Petch', monospace;

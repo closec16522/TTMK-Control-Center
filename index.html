@@ -2,7 +2,7 @@
 <html lang="th" data-ttmk-tone="daylight">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" id="ttmkColorSchemeMeta" content="only light">
   <meta name="darkreader-lock" id="ttmkDarkReaderLock">
   <meta http-equiv="Permissions-Policy" content="unload=*">
@@ -241,13 +241,80 @@
       color-scheme: dark !important;
     }
 
+    html {
+      height: -webkit-fill-available;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
+
     body {
-      font-family: 'Sarabun', 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Sarabun', 'Prompt', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background-color: #f1f5f9;
       color: #0f172a;
+      height: 100vh;
+      height: -webkit-fill-available;
+      height: 100dvh;
       overflow: hidden;
-      transform: translateZ(0);
       transition: background-color 0.18s ease, color 0.18s ease;
+    }
+
+    /* Cross-Browser & iPhone Safari Dynamic Viewport + Safe-Area Support */
+    aside.sidebar {
+      height: 100vh;
+      height: -webkit-fill-available;
+      height: 100dvh;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      -webkit-overflow-scrolling: touch;
+    }
+
+    main.main-content {
+      height: 100vh !important;
+      height: -webkit-fill-available !important;
+      height: 100dvh !important;
+      padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+      overflow-x: hidden;
+    }
+
+    header.topbar {
+      padding-top: calc(0.625rem + env(safe-area-inset-top, 0px));
+      padding-left: calc(1rem + env(safe-area-inset-left, 0px));
+      padding-right: calc(1rem + env(safe-area-inset-right, 0px));
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+
+    /* On iPhone / narrow mobile screens (< 640px), keep Topbar compact in 1-2 clean rows instead of pushing content off-screen */
+    @media (max-width: 640px) {
+      header.topbar {
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
+        padding-bottom: 0.5rem;
+      }
+      header.topbar > div:last-child {
+        width: 100%;
+        flex-wrap: nowrap !important;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+      }
+      header.topbar > div:last-child::-webkit-scrollbar {
+        display: none;
+      }
+      header.topbar > div:last-child > * {
+        flex-shrink: 0;
+      }
+    }
+
+    /* Prevent iOS Safari automatic page zoom-in when tapping inputs/selects */
+    @supports (-webkit-touch-callout: none) {
+      @media (max-width: 768px) {
+        input, select, textarea {
+          font-size: max(16px, 1rem) !important;
+        }
+      }
     }
 
     body.dark,
@@ -373,15 +440,12 @@
       letter-spacing: 1px;
     }
 
-    /* 120 FPS Optimized Glass Panels with CSS Containment */
+    /* 120 FPS Optimized Glass Panels (Safari-safe: no transform creating broken fixed containing block) */
     .glass-panel {
       background: rgba(255, 255, 255, 0.98);
       border: 1px solid rgba(226, 232, 240, 0.85);
       border-radius: 1rem;
       box-shadow: 0 2px 12px -2px rgba(15, 23, 42, 0.04);
-      contain: layout style paint;
-      transform: translateZ(0);
-      will-change: transform;
       transition: box-shadow 0.15s ease, border-color 0.15s ease;
     }
 
@@ -421,12 +485,20 @@
       color: #60a5fa;
     }
 
-    /* Active Sidebar Item with Current Deep Royal Blue Gradient */
+    /* Active Sidebar Item with Current Deep Royal Blue Gradient + High-Contrast Sub-Badges */
     .sidebar-item.active {
       background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
       color: #ffffff !important;
       font-weight: 700;
       box-shadow: 0 4px 14px rgba(30, 64, 175, 0.35);
+    }
+    .sidebar-item.active i {
+      color: #ffffff !important;
+    }
+    .sidebar-item.active span[class*="bg-"]:not(#navPrGateBadge):not(#navChatUnreadBadge) {
+      background: rgba(255, 255, 255, 0.22) !important;
+      color: #ffffff !important;
+      border-color: rgba(255, 255, 255, 0.4) !important;
     }
 
     body.dark .sidebar-item.active {
@@ -452,12 +524,11 @@
       100% { opacity: 1; transform: translate3d(0, 0, 0); }
     }
 
-    /* Smooth Momentum Scrolling */
+    /* Smooth Momentum Scrolling (Safari-safe: no transform breaking fixed modals inside main) */
     .main-content {
       scroll-behavior: smooth;
       overscroll-behavior-y: contain;
       -webkit-overflow-scrolling: touch;
-      transform: translateZ(0);
     }
 
     /* Custom Scrollbar */
@@ -2706,8 +2777,8 @@
             </div>
             <div class="p-4 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 rounded-xl">
               <span class="text-xs text-purple-800 dark:text-purple-300 font-bold block">สัดส่วนกองรถพลังงานสะอาด</span>
-              <span class="text-2xl font-extrabold text-purple-900 dark:text-purple-200 font-digital">30%</span>
-              <p class="text-[11px] text-purple-700 dark:text-purple-400 mt-1">เป้าหมาย SCG 50% ภายในปี 2027</p>
+              <span id="esgEvShareValue" class="text-2xl font-extrabold text-purple-900 dark:text-purple-200 font-digital">22.2%</span>
+              <p id="esgEvShareSub" class="text-[11px] text-purple-700 dark:text-purple-400 mt-1">เป้าหมาย SCG 50% ภายในปี 2027</p>
             </div>
           </div>
         </div>
@@ -6170,20 +6241,40 @@
       const vehicles = appState.vehicles || [];
       const totalVehicles = vehicles.length;
       const evCount = vehicles.filter(v => v.fuelType === 'EV' || (v.type && v.type.includes('EV'))).length;
-      const readyCount = vehicles.filter(v => v.status === 'พร้อมใช้งาน').length;
-      const driversCount = (appState.drivers || []).length;
+      const dieselCount = Math.max(0, totalVehicles - evCount);
+      const maintCount = vehicles.filter(v => v.status === 'ซ่อมบำรุง').length;
+      const activeReadyCount = Math.max(0, totalVehicles - maintCount);
+      const drivers = appState.drivers || [];
+      const driversCount = drivers.length;
+      const faceCount = drivers.filter(d => d.hasMasterFace || (d.masterFaceUrl && d.masterFaceUrl.length > 10)).length;
 
       const totalEl = document.getElementById('erpTotalVehiclesCount');
-      if (totalEl) totalEl.textContent = totalVehicles;
+      if (totalEl) {
+        totalEl.textContent = totalVehicles;
+        if (totalEl.nextElementSibling) totalEl.nextElementSibling.textContent = `คัน (ดีเซล ${dieselCount} / EV ${evCount})`;
+      }
 
+      const evPctStr = totalVehicles > 0 ? ((evCount / totalVehicles) * 100).toFixed(1) : '0.0';
       const evEl = document.getElementById('erpEvVehiclesCount');
-      if (evEl) evEl.textContent = evCount;
+      if (evEl) {
+        evEl.textContent = evCount;
+        if (evEl.nextElementSibling) evEl.nextElementSibling.textContent = `คัน (${evPctStr}%)`;
+      }
 
+      const readyPctStr = totalVehicles > 0 ? ((activeReadyCount / totalVehicles) * 100).toFixed(1) : '0.0';
       const readyEl = document.getElementById('erpReadyVehiclesCount');
-      if (readyEl) readyEl.textContent = readyCount;
+      if (readyEl) {
+        readyEl.textContent = activeReadyCount;
+        if (readyEl.nextElementSibling) readyEl.nextElementSibling.textContent = `คัน (${readyPctStr}%)`;
+        const maintHint = readyEl.parentElement ? readyEl.parentElement.nextElementSibling : null;
+        if (maintHint) maintHint.textContent = `ซ่อมบำรุงประจำรอบ ${maintCount} คัน`;
+      }
 
       const driversEl = document.getElementById('erpTotalDriversCount');
-      if (driversEl) driversEl.textContent = driversCount;
+      if (driversEl) {
+        driversEl.textContent = driversCount;
+        if (driversEl.nextElementSibling) driversEl.nextElementSibling.textContent = `ท่าน (Face 1:1: ${faceCount})`;
+      }
 
       const vBadge = document.getElementById('erpVehiclesBadge');
       if (vBadge) vBadge.textContent = totalVehicles;
@@ -6193,6 +6284,12 @@
 
       const sbBadge = document.getElementById('sidebarDriverBadge');
       if (sbBadge) sbBadge.textContent = driversCount;
+
+      // Sync Tab 5 ESG Clean Energy Share dynamically with live ERP EV count
+      const esgEvEl = document.getElementById('esgEvShareValue');
+      if (esgEvEl) esgEvEl.textContent = `${evPctStr}%`;
+      const esgEvSub = document.getElementById('esgEvShareSub');
+      if (esgEvSub) esgEvSub.textContent = `รถไฟฟ้า EV ${evCount}/${totalVehicles} คัน • เป้าหมาย SCG 50% ภายในปี 2027`;
     }
 
     function switchErpFleetTab(tab) {
@@ -7515,9 +7612,33 @@
     function populatePlateSelect() {
       const select = document.getElementById('calcPlateSelect');
       if (!select) return;
-      select.innerHTML = appState.drivers.map(d => {
-        return `<option value="${escapeHtml(d.vehiclePlate)}">${escapeHtml(d.vehiclePlate)} (${escapeHtml(d.driverName)})</option>`;
-      }).join('');
+      // Filter ONLY Diesel trucks for KM/L fuel consumption calculator (exclude 100% EV trucks like 72-8297)
+      const vehicles = (appState.vehicles && appState.vehicles.length > 0) ? appState.vehicles : [];
+      const seenKeys = new Set();
+      const dieselOptions = [];
+
+      vehicles.forEach((v) => {
+        const isEv = v.fuelType === 'EV' || String(v.type || '').includes('EV') || /8297|1735|5079|5463/.test(String(v.plate || ''));
+        if (isEv) return;
+        const pStr = v.province ? `${v.plate} ${v.province}`.trim() : String(v.plate || '').trim();
+        const key = String(v.plate || '').replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
+        if (!pStr || pStr === '-' || /^\d{11,15}$/.test(key) || seenKeys.has(key)) return;
+        seenKeys.add(key);
+        const drvLabel = (v.driver && v.driver !== '-') ? ` (${v.driver})` : '';
+        dieselOptions.push(`<option value="${escapeHtml(pStr)}">⛽ ${escapeHtml(pStr)}${escapeHtml(drvLabel)}</option>`);
+      });
+
+      if (dieselOptions.length === 0) {
+        (appState.drivers || []).forEach((d) => {
+          const pStr = String(d.vehiclePlate || '').trim();
+          const key = pStr.split(/\s+/)[0].replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
+          const isEv = d.fuelType === 'EV' || String(d.department || '').includes('EV') || /8297|1735|5079|5463/.test(pStr);
+          if (!pStr || pStr === '-' || isEv || /^\d{11,15}$/.test(key) || seenKeys.has(key)) return;
+          seenKeys.add(key);
+          dieselOptions.push(`<option value="${escapeHtml(pStr)}">⛽ ${escapeHtml(pStr)} (${escapeHtml(d.driverName)})</option>`);
+        });
+      }
+      select.innerHTML = dieselOptions.join('');
     }
 
     // =========================================================================
@@ -7843,36 +7964,30 @@
 
     function preloadAllEvidencePhotos(logs) {
       if (!logs || !Array.isArray(logs)) return;
-      logs.forEach(log => {
-        const faceSrc = resolveEvidenceSrc(log.localFaceUrl, log.faceFileId);
-        if (faceSrc && !window.cachedFaceImgs[faceSrc]) {
+      // Only preload verified local manifest files (prevents 404/aborted network storm on initial page load)
+      logs.slice(0, 12).forEach(log => {
+        if (log.localFaceUrl && window.isLocalEvidenceAvailable(log.localFaceUrl) && !window.cachedFaceImgs[log.localFaceUrl]) {
           const img = new Image();
-          img.referrerPolicy = "no-referrer";
-          img.src = faceSrc;
-          window.cachedFaceImgs[faceSrc] = img;
-          if (log.localFaceUrl) window.cachedFaceImgs[log.localFaceUrl] = img;
+          img.src = log.localFaceUrl;
+          window.cachedFaceImgs[log.localFaceUrl] = img;
         }
-
-        const meterSrc = resolveEvidenceSrc(log.localMeterUrl, log.meterFileId);
-        if (meterSrc && !window.cachedMeterImgs[meterSrc]) {
+        if (log.localMeterUrl && window.isLocalEvidenceAvailable(log.localMeterUrl) && !window.cachedMeterImgs[log.localMeterUrl]) {
           const img = new Image();
-          img.referrerPolicy = "no-referrer";
-          img.src = meterSrc;
-          window.cachedMeterImgs[meterSrc] = img;
-          if (log.localMeterUrl) window.cachedMeterImgs[log.localMeterUrl] = img;
+          img.src = log.localMeterUrl;
+          window.cachedMeterImgs[log.localMeterUrl] = img;
         }
-
-        const bpSrc = resolveEvidenceSrc(log.localBpUrl, log.bpFileId);
-        if (bpSrc && !window.cachedBpImgs[bpSrc]) {
+        if (log.localBpUrl && window.isLocalEvidenceAvailable(log.localBpUrl) && !window.cachedBpImgs[log.localBpUrl]) {
           const img = new Image();
-          img.referrerPolicy = "no-referrer";
-          img.src = bpSrc;
-          window.cachedBpImgs[bpSrc] = img;
-          if (log.localBpUrl) window.cachedBpImgs[log.localBpUrl] = img;
+          img.src = log.localBpUrl;
+          window.cachedBpImgs[log.localBpUrl] = img;
         }
-
-        const repSrc = resolveEvidenceSrc(log.localReportUrl, log.reportCardFileId);
-        if (repSrc && !window.cachedReportImgs[repSrc]) {
+        if (log.localReportUrl && window.isLocalEvidenceAvailable(log.localReportUrl) && !window.cachedReportImgs[log.localReportUrl]) {
+          const img = new Image();
+          img.src = log.localReportUrl;
+          window.cachedReportImgs[log.localReportUrl] = img;
+        }
+      });
+    }
           const img = new Image();
           img.referrerPolicy = "no-referrer";
           img.src = repSrc;
@@ -8342,7 +8457,7 @@
       ctx.fillStyle = "#F1F5F9";
       ctx.font = "bold 14px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("copyright , Mr.Taweesak.kom (0623285963)", 400, 1072);
+      ctx.fillText("copyright , Mr.Taweesak.kom (062-3285963)", 400, 1072);
 
       ctx.fillStyle = "#94A3B8";
       ctx.font = "12px sans-serif";
@@ -9778,7 +9893,23 @@
       const legLoading = document.getElementById('donutLegendLoading');
       if (legLoading) legLoading.textContent = `${donutLoading} เที่ยว`;
 
-      // 8. Update Trends Chart (30 วัน หรือสถิติจริง)
+      // 8. Update Trends Chart (30 วัน หรือสถิติจริง — เรียงวันที่จากเก่าไปใหม่ ซ้ายไปขวาเสมอ)
+      const parseChartDateEpoch = (dStr) => {
+        const s = String(dStr || '').trim();
+        const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmy) {
+          let yr = parseInt(dmy[3], 10);
+          if (yr > 2400) yr -= 543;
+          return new Date(yr, parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10)).getTime() || 0;
+        }
+        const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+        if (ymd) {
+          let yr = parseInt(ymd[1], 10);
+          if (yr > 2400) yr -= 543;
+          return new Date(yr, parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10)).getTime() || 0;
+        }
+        return new Date(s).getTime() || 0;
+      };
       if (window.overviewTrendChartInstance) {
         if (billingItems.length > 0) {
           const dateMap = {};
@@ -9788,7 +9919,7 @@
             dateMap[d].revenue += (parseFloat(it.amount) || 0);
             dateMap[d].trips += 1;
           });
-          const sortedDates = Object.keys(dateMap).slice(-7);
+          const sortedDates = Object.keys(dateMap).sort((a, b) => parseChartDateEpoch(a) - parseChartDateEpoch(b)).slice(-7);
           if (sortedDates.length > 0) {
             let runningRev = 0;
             const revData = [];
@@ -9810,7 +9941,7 @@
             if (!dateMap[rawDate]) dateMap[rawDate] = 0;
             dateMap[rawDate] += 1;
           });
-          const sortedDates = Object.keys(dateMap).slice(-7);
+          const sortedDates = Object.keys(dateMap).sort((a, b) => parseChartDateEpoch(a) - parseChartDateEpoch(b)).slice(-7);
           if (sortedDates.length >= 3) {
             let runningRev = 20;
             const revData = [];
@@ -11322,9 +11453,19 @@ function initRoutePlanning() {
     localStorage.setItem('TTMK_ROUTE_PLANS', JSON.stringify(appState.routes));
   }
 
+  const dedupeRoutesById = (arr) => {
+    const map = new Map();
+    (Array.isArray(arr) ? arr : []).forEach((r) => {
+      if (r && r.id) map.set(String(r.id).trim(), r);
+    });
+    return Array.from(map.values());
+  };
+  window.dedupeRoutesById = dedupeRoutesById;
+
   if (!appState.routes || appState.routes.length === 0) {
     appState.routes = JSON.parse(JSON.stringify(DEFAULT_ROUTE_PLANS));
   }
+  appState.routes = dedupeRoutesById(appState.routes);
 
   if (!appState.currentRouteId || !appState.routes.some(r => r.id === appState.currentRouteId)) {
     appState.currentRouteId = appState.routes[0].id;
@@ -11443,8 +11584,8 @@ async function syncRoutesFromGoogleSheet(showToast = true) {
     }
 
     if (loaded && syncedRoutes && syncedRoutes.length > 0) {
-      // ตรวจสอบและผสานข้อมูลเส้นทาง
-      appState.routes = syncedRoutes;
+      // ตรวจสอบและผสานข้อมูลเส้นทาง (ตัดรายการซ้ำตาม route.id เช่น ROUTE-001 / [FEED_01])
+      appState.routes = typeof window.dedupeRoutesById === 'function' ? window.dedupeRoutesById(syncedRoutes) : syncedRoutes;
       localStorage.setItem('TTMK_ROUTE_PLANS', JSON.stringify(appState.routes));
 
       // ตรวจสอบว่า currentRouteId ยังมีอยู่ในรายการใหม่หรือไม่

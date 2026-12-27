@@ -327,10 +327,30 @@ const DriverHistoryAnalytics = {
             if (rawV(8) && rawV(8).startsWith('[')) parsedChecklist = JSON.parse(rawV(8));
           } catch (e) {}
 
-          const vType = val(5) || 'ICE (ดีเซล/น้ำมัน)';
+          const plateStr = val(4) || drv.vehiclePlate;
+          const isKnownEvPlate = /8297|1735|5079|5463/i.test(plateStr);
+          const rawVType = val(5) || '';
+          const isEvTruck = rawVType.toUpperCase().includes('EV') || (!rawVType && isKnownEvPlate) || (isKnownEvPlate && drv.fuelType === 'EV');
+          const vType = isEvTruck ? 'EV (ไฟฟ้า 100%)' : (rawVType || 'ICE (ดีเซล/น้ำมัน)');
+          const rawOdo = val(6);
+          const odoText = (rawOdo && rawOdo !== '0') ? `${rawOdo} กม.` : 'ตามไมล์รถปัจจุบัน';
           const status = val(7) || 'พร้อมใช้งาน';
           const [yy, mm, dd] = dateIso.split('-');
           const epoch = new Date(`${dateIso}T${timePart.slice(0, 8)}`).getTime() || Date.now();
+
+          // Deduplicate / re-index historical checklist numbering if legacy row had duplicate [13] or [17]
+          const seenNos = new Set();
+          let hasDupNo = false;
+          parsedChecklist.forEach((x) => {
+            const nKey = String(x.no || '');
+            if (seenNos.has(nKey)) hasDupNo = true;
+            seenNos.add(nKey);
+          });
+          const normalizedChecklistItems = parsedChecklist.map((x, idx) => {
+            const dispNo = hasDupNo ? String(idx + 1) : String(x.no || (idx + 1));
+            const cleanQ = String(x.question || x.text || '').replace(/^\[\d+\]\s*/, '');
+            return { no: dispNo, name: `[${dispNo}] ${cleanQ}`, status: x.status || 'PASS' };
+          });
 
           await TTMK_DB.putItem('reports', {
             id: cloudId,
@@ -342,21 +362,21 @@ const DriverHistoryAnalytics = {
             driverId: drv.driverId,
             driverName: rName || drv.driverName,
             email: rEmail || drv.email || '-',
-            vehiclePlate: val(4) || drv.vehiclePlate,
+            vehiclePlate: plateStr,
             gps: '-',
             status,
             statusType: status.includes('พร้อม') ? 'pass' : 'warn',
-            summaryBadge: `${vType.includes('EV') ? 'EV' : 'ดีเซล'} • เลขไมล์ ${val(6) || '-'} กม.`,
+            summaryBadge: `${isEvTruck ? 'EV 100%' : 'ดีเซล'} • เลขไมล์ ${odoText}`,
             driveUrl: rawV(14) || '',
             monthlyPdfUrl: rawV(18) || '',
             details: {
-              fuelType: vType.includes('EV') ? 'EV' : 'ICE',
+              fuelType: isEvTruck ? 'EV' : 'ICE',
               vehicleType: vType,
-              odometer: val(6) || '-',
+              odometer: odoText,
               defectsNote: val(9) || 'ไม่มี',
               noAssistant: rawV(17) === '-' || !rawV(17),
               checklist: parsedChecklist,
-              checklistItems: parsedChecklist.map((x) => ({ no: x.no, name: `[${x.no}] ${x.question || x.text || ''}`, status: x.status || 'PASS' }))
+              checklistItems: normalizedChecklistItems
             },
             photos: [],
             signatureDataUrl: drv.savedSignature || '',

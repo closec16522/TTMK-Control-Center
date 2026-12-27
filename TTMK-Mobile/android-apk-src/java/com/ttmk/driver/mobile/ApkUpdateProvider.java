@@ -23,40 +23,61 @@ public class ApkUpdateProvider extends ContentProvider {
         return true;
     }
 
-    private File resolveApkFile() {
+    private File resolveUriFile(Uri uri) {
+        String path = uri != null ? uri.getPath() : "";
+        if (path != null && path.startsWith("/camera/")) {
+            String name = new File(path).getName();
+            File camDir = new File(getContext().getCacheDir(), "camera_captures");
+            if (!camDir.exists()) camDir.mkdirs();
+            return new File(camDir, name);
+        }
         File dir = new File(getContext().getCacheDir(), "apk_updates");
         return new File(dir, "TTMK-Mobile-Driver.apk");
     }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        File apkFile = resolveApkFile();
-        if (!apkFile.exists()) {
-            throw new FileNotFoundException("APK update file not found: " + apkFile.getAbsolutePath());
+        File targetFile = resolveUriFile(uri);
+        String path = uri != null ? uri.getPath() : "";
+        if (path != null && path.startsWith("/camera/") && mode != null && mode.contains("w")) {
+            try {
+                if (!targetFile.exists()) targetFile.createNewFile();
+            } catch (Exception ignored) {}
+            return ParcelFileDescriptor.open(
+                targetFile,
+                ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE | ParcelFileDescriptor.MODE_READ_WRITE
+            );
         }
-        return ParcelFileDescriptor.open(apkFile, ParcelFileDescriptor.MODE_READ_ONLY);
+        if (!targetFile.exists()) {
+            throw new FileNotFoundException("File not found: " + targetFile.getAbsolutePath());
+        }
+        return ParcelFileDescriptor.open(targetFile, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override
     public String getType(Uri uri) {
+        String path = uri != null ? uri.getPath() : "";
+        if (path != null && path.startsWith("/camera/")) {
+            return "image/jpeg";
+        }
         return "application/vnd.android.package-archive";
     }
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
-        File apkFile = resolveApkFile();
+        File targetFile = resolveUriFile(uri);
         String[] cols = projection != null ? projection : new String[] {
             OpenableColumns.DISPLAY_NAME,
             OpenableColumns.SIZE
         };
         MatrixCursor cursor = new MatrixCursor(cols, 1);
-        if (apkFile.exists()) {
+        if (targetFile.exists()) {
             Object[] row = new Object[cols.length];
             for (int i = 0; i < cols.length; i++) {
                 if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) {
-                    row[i] = apkFile.getName();
+                    row[i] = targetFile.getName();
                 } else if (OpenableColumns.SIZE.equals(cols[i])) {
-                    row[i] = Long.valueOf(apkFile.length());
+                    row[i] = Long.valueOf(targetFile.length());
                 } else {
                     row[i] = null;
                 }

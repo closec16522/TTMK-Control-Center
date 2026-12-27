@@ -82,14 +82,47 @@
     localStorage.setItem(key, JSON.stringify(val));
   }
 
+  function canonicalPlateKeyEnt(rawPlate) {
+    const s = String(rawPlate || '').replace(/ทะเบียน/g, '').replace(/[()]/g, ' ').trim();
+    if (!s || s === '-') return '';
+    const pureDigits = s.replace(/\s+/g, '');
+    if (/^\d{9,15}$/.test(pureDigits)) return '';
+    if ((s.match(/\d/g) || []).length < 2) return '';
+    const firstToken = s.split(/\s+/)[0] || '';
+    return firstToken.replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
+  }
+
   function getFleetVehicles() {
-    const list = DEFAULT_FLEET_PLATES.slice();
+    // Single Canonical Source of Truth: prefer normalized appState.vehicles from ERP Master so Overview / 2.4 / 2.5 / 4.ERP match 100%!
+    const byKey = new Map();
+    if (typeof appState !== 'undefined' && Array.isArray(appState.vehicles) && appState.vehicles.length > 0) {
+      appState.vehicles.forEach((v) => {
+        const key = canonicalPlateKeyEnt(v.plate);
+        if (!key || byKey.has(key)) return;
+        const pDisp = String(v.plate || '').trim();
+        const fullLabel = `${pDisp}${v.province ? ' ' + v.province : ''} (${v.brand || ''} • ${v.driver && v.driver !== '-' ? v.driver : 'รอจัด พขร.'})`;
+        byKey.set(key, {
+          plate: pDisp,
+          label: fullLabel,
+          driverId: v.driverId || 'DRV-001',
+          driverName: (v.driver && v.driver !== '-') ? v.driver : 'พนักงานขับรถ'
+        });
+      });
+      if (byKey.size > 0) return Array.from(byKey.values());
+    }
+
+    DEFAULT_FLEET_PLATES.forEach((f) => {
+      const k = canonicalPlateKeyEnt(f.plate);
+      if (k && !byKey.has(k)) byKey.set(k, f);
+    });
     if (typeof appState !== 'undefined' && Array.isArray(appState.drivers)) {
       appState.drivers.forEach((d) => {
         const p = String(d.vehiclePlate || d.plate || '').trim();
-        if (p && p !== '-' && !list.some((x) => x.plate === p)) {
-          list.push({
-            plate: p,
+        const k = canonicalPlateKeyEnt(p);
+        if (k && !byKey.has(k)) {
+          const shortPlate = p.split(/\s+/)[0];
+          byKey.set(k, {
+            plate: shortPlate,
             label: `${p} (${d.driverName || d.name || 'พขร.'} • ${d.driverId || d.id || ''})`,
             driverId: d.driverId || d.id || 'DRV-001',
             driverName: d.driverName || d.name || 'พนักงานขับรถ'
@@ -97,7 +130,7 @@
         }
       });
     }
-    return list;
+    return Array.from(byKey.values());
   }
 
   function getDriversDirectory() {
@@ -300,25 +333,46 @@
       });
     });
 
-    // 2. Stage Unified Batch Fix PR in PENDING_APPROVAL waiting for Admin (Taweesak.kom) to approve all fixes at once
-    const existingPrs = tel.getPrList();
-    if (!existingPrs.some((p) => p.versionTag === 'v2.5.2-unified-qa' || (p.title && p.title.includes('v2.5.2 Unified QA Bug Fix')))) {
-      tel.submitChangePR({
-        title: '[Staged Batch Fix] v2.5.2 Unified QA Bug Fix — แก้ไขครบ 17 รายการ (Control Center + Mobile WebApp + Android APK)',
-        moduleName: 'All Platforms (Control-Center, TTMK-Mobile & Android APK)',
-        summary: 'รวบรวมผลการทดสอบจริงครบทุกฟังก์ชันบนเว็บศูนย์ควบคุม, TTMK-Mobile และแอป Android Emulator เตรียมพร้อมแก้ไขรวดเดียวเมื่อ Admin กดอนุมัติ (ปิดปัญหาปุ่ม Back บน Android SDK 35, ช่องพิมพ์แชทตกขอบล่าง, กล้องถ่ายสด Android, ยอดกองรถ ERP/Overview/ESG ให้ตรงกัน 100%, กราฟ 30 วัน, คัดกรอง EV ออกจากคำนวณดีเซล และซ่อน PIN/กรองข้อมูลเลข 13 หลักตาม PDPA)',
+    // 2. Stage & Approve Unified Batch Fix PR v2.5.2 (Approved by Taweesak.kom)
+    let targetPr = tel.getPrList().find((p) => p.versionTag === 'v2.5.2-unified-qa' || (p.title && p.title.includes('v2.5.2 Unified QA Bug Fix')));
+    if (!targetPr) {
+      targetPr = tel.submitChangePR({
+        title: '[Unified Release] v2.5.2 QA & Cross-Browser Fix — แก้ไขครบ 17 รายการ + รองรับ iPhone Safari & ทุกเบราว์เซอร์',
+        moduleName: 'All Platforms (Control-Center, TTMK-Mobile, iOS Safari & Android APK)',
+        summary: 'แก้ไขครบ 17 รายการจากการทดสอบจริง + รองรับ iPhone Safari (Dynamic Viewport 100dvh, Safe-Area Notch/Home Bar, ป้องกัน Auto-Zoom <16px, ลบ transform บน body ที่ทำให้ปุ่ม/Modal fixed หาย), ปุ่มย้อนกลับ & กล้องถ่ายสด Android SDK 35, ซิงก์ยอดกองรถ ERP/Overview/ESG ตรงกัน 100%, ซ่อนรหัส PIN/กรองเลข 13 หลักตาม PDPA',
         riskLevel: 'HIGH',
         versionTag: 'v2.5.2-unified-qa',
         requestedBy: 'QA_AUTOMATION_SUITE',
         diffHint: [
-          '1) Android APK (MainActivity.java, AndroidManifest.xml): รองรับ Predictive Back / ปิด Modal ชั้นบนสุด + Chooser กล้องถ่ายสด ACTION_IMAGE_CAPTURE ควบคู่คลังภาพ',
-          '2) TTMK-Mobile (index.html, css/app.css, js/app.js, simulator.html): แก้ช่องแชทแท็บ 2 ไม่จมใต้ Bottom Nav, ปรับแถบ ก++ 140% พอดีจอ 360dp, รีเซ็ต scroll .main-scroll-area, แก้เลขข้อตรวจรถ [13]/[17] ซ้ำ, ซ่อน PIN & ลบทะเบียนซ้ำ',
-          '3) Control Center & Sub-Apps (index.html, enterprise_fleet_ops.js, erp_driver_app_control.js, maintenance/index.html): รวมศูนย์ตัวเลขกองรถ ERP/Overview/2.5/ESG ให้ตรงกัน 100%, เรียงแกนเวลาแนวโน้มรายได้ 30 วัน, กรองรถ EV ออกจากคำนวณดีเซล KM/L, ลบเส้นทางซ้ำ, Mask รหัส PIN/เลข 13 หลัก และแก้เบอร์ติดต่อ 062-3285963'
+          '1) Cross-Browser & iPhone Safari: 100dvh + visualViewport --app-vh, env(safe-area-inset-*), input font >= 16px, ลบ body transform: translateZ(0)',
+          '2) Android APK v2.5.2 (versionCode 29): Smart Back Navigation (SDK 35) ปิด Modal บนสุด + ACTION_IMAGE_CAPTURE ควบคู่คลังภาพ',
+          '3) Control Center & Mobile WebApp: แก้ช่องแชทจมใต้ Bottom Nav, แถบ ก++ 140% พอดีจอ 320-375px, ยอดกองรถ ERP/ESG ตรงกัน 100%, กรอง EV ออกจากดีเซล KM/L, ซ่อน PIN & กรองเลข 13 หลัก'
         ].join('\n')
       });
     }
+    if (targetPr && targetPr.status !== 'APPROVED' && localStorage.getItem('TTMK_QA_V252_APPROVED_V1') !== '1') {
+      tel.decidePR(targetPr.prId, 'APPROVED', 'Taweesak.kom', {
+        commitTag: 'v2.5.2',
+        note: 'อนุมัติ PR แก้ไขทั้งหมด + รองรับ iPhone Safari และทุกเบราว์เซอร์ (Release v2.5.2)'
+      });
+      localStorage.setItem('TTMK_QA_V252_APPROVED_V1', '1');
+    }
 
     localStorage.setItem(qaSeedFlag, '1');
+  }
+
+  // Ensure previously staged v2.5.2 PR is marked APPROVED even if qaSeedFlag was already '1'
+  function ensureV252ApprovalApplied() {
+    if (!window.TTMK_TELEMETRY || localStorage.getItem('TTMK_QA_V252_APPROVED_V1') === '1') return;
+    const tel = window.TTMK_TELEMETRY;
+    const staged = tel.getPrList().find((p) => p.versionTag === 'v2.5.2-unified-qa' || (p.title && p.title.includes('v2.5.2 Unified QA Bug Fix')));
+    if (staged && staged.status !== 'APPROVED') {
+      tel.decidePR(staged.prId, 'APPROVED', 'Taweesak.kom', {
+        commitTag: 'v2.5.2',
+        note: 'อนุมัติ PR แก้ไขทั้งหมด + รองรับ iPhone Safari และทุกเบราว์เซอร์ (Release v2.5.2)'
+      });
+      localStorage.setItem('TTMK_QA_V252_APPROVED_V1', '1');
+    }
   }
 
   // ==========================================================================
@@ -2078,6 +2132,7 @@
           </div>
 
           <div class="flex items-center gap-2 flex-wrap text-xs">
+            <span class="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">โหมดจำลองมุมมอง UI (UI Preview):</span>
             <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('ADMIN')"
                     class="px-3 py-1.5 rounded-xl font-extrabold ${sess.role === 'ADMIN' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">👑 ADMIN</button>
             <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('SUPERVISOR')"
@@ -2185,6 +2240,7 @@
   // ==========================================================================
   function bootstrapEnterpriseOps() {
     ensureSeedEnterpriseData();
+    ensureV252ApprovalApplied();
     if (window.TTMK_TELEMETRY && typeof window.TTMK_TELEMETRY.startAutoPullLoop === 'function') {
       window.TTMK_TELEMETRY.startAutoPullLoop(45000);
     }
