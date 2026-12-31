@@ -595,9 +595,13 @@ const AlcWizard = {
             vehiclePlate: drv.vehiclePlate,
             refId: localReport.id
           });
+          const gainedAlc = ptsRes.entry ? ptsRes.entry.pointsDelta : 1;
+          const streakBonus = Array.isArray(ptsRes.streakBonuses) && ptsRes.streakBonuses.length > 0
+            ? ` +โบนัสต่อเนื่อง ${ptsRes.streakBonuses.reduce((s, b) => s + b.pointsDelta, 0)}`
+            : '';
           alcPtsNote = ptsRes.created
-            ? ` (🏆 รับคะแนนสะสม +1 แต้ม • รวม ${ptsRes.balance} แต้ม)`
-            : ` (แต้มวันนี้บันทึกแล้ว • รวม ${ptsRes.balance} แต้ม)`;
+            ? ` (🏆 รับคะแนนสะสม +${gainedAlc}${streakBonus} แต้ม • รวม ${ptsRes.balance} แต้ม)`
+            : ` (แต้มรอบนี้บันทึกแล้ว • รวม ${ptsRes.balance} แต้ม)`;
         } catch (_) {}
       }
       await loadMyReportsUI();
@@ -1057,9 +1061,13 @@ const TruckWizard = {
           vehiclePlate: drv.vehiclePlate,
           refId: localReport.id
         });
+        const gainedTrk = ptsRes.entry ? ptsRes.entry.pointsDelta : 1;
+        const streakBonus = Array.isArray(ptsRes.streakBonuses) && ptsRes.streakBonuses.length > 0
+          ? ` +โบนัสต่อเนื่อง ${ptsRes.streakBonuses.reduce((s, b) => s + b.pointsDelta, 0)}`
+          : '';
         trkPtsNote = ptsRes.created
-          ? `<div style="margin-top:0.45rem; color:#059669; font-weight:800;">🏆 รับคะแนนสะสม +1 แต้ม (รวม ${ptsRes.balance} แต้ม)</div>`
-          : `<div style="margin-top:0.45rem; color:#64748b; font-weight:700;">ℹ️ รับคะแนนตรวจรถของวันนี้แล้ว (รวม ${ptsRes.balance} แต้ม)</div>`;
+          ? `<div style="margin-top:0.45rem; color:#059669; font-weight:800;">🏆 รับคะแนนสะสม +${gainedTrk}${streakBonus} แต้ม (รวม ${ptsRes.balance} แต้ม)</div>`
+          : `<div style="margin-top:0.45rem; color:#64748b; font-weight:700;">ℹ️ รับคะแนนตรวจรถรอบนี้แล้ว (รวม ${ptsRes.balance} แต้ม)</div>`;
       } catch (_) {}
     }
     await loadMyReportsUI();

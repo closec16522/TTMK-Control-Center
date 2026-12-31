@@ -505,6 +505,149 @@ test('6.4 All Chat & VoIP UI, tabs, permissions, and polling loops are completel
   assert.ok(!erpJs.includes('openAdminChatForDriver') && !erpJs.includes('erpPermChat') && !erpJs.includes('inspChkChat'));
   assert.ok(!repJs.includes('sendDriverChatMessage') && !repJs.includes('VoipEngine') && !repJs.includes('Mobile_Chat_Logs'));
   assert.strictEqual(gsRoot, gsAlc, 'google_apps_script.gs and Alcohol/Code.gs must stay 100% identical');
+  new vm.Script(gsRoot, { filename: 'google_apps_script.gs' });
+});
+
+// ============================================================================
+// 7. REWARD CATALOG CRUD + PHOTO + STOCK & DYNAMIC POINT RULES TESTS
+// ============================================================================
+test('7.1 Reward Catalog CRUD, photo upload, stock=0 blocking, and stock decrement ONLY on APPROVED', () => {
+  // 1. Add new reward item with uploaded photo DataURL & stockRemaining = 1
+  const created = TTMK_POINTS_ENGINE.upsertRewardItem({
+    id: 'RWD-TEST-JACKET',
+    name: 'เสื้อแจ็คเก็ตสะท้อนแสง TTMK Limited',
+    category: 'เครื่องแต่งกาย',
+    pointsCost: 10,
+    stockTotal: 5,
+    stockRemaining: 1,
+    imageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/',
+    icon: '🧥',
+    status: 'ACTIVE',
+    updatedBy: 'Taweesak.kom'
+  });
+  assert.strictEqual(created.id, 'RWD-TEST-JACKET');
+  assert.strictEqual(created.stockRemaining, 1);
+  assert.ok(created.imageUrl.startsWith('data:image/jpeg;base64,'));
+
+  // 2. Give DRV-777 enough points (+25 via manual bonus)
+  const bonusRes = TTMK_POINTS_ENGINE.awardManualAdjustment({
+    driverId: 'DRV-777',
+    driverName: 'สมชาย ทดสอบสต็อก',
+    pointsDelta: 25,
+    reason: 'โบนัสขับรถปลอดภัยประจำเดือน',
+    adminName: 'Taweesak.kom'
+  });
+  assert.strictEqual(bonusRes.created, true);
+  assert.strictEqual(bonusRes.balance, 25);
+
+  // 3. First redemption request reserves last remaining unit (1 left -> 1 pending)
+  const req1 = TTMK_POINTS_ENGINE.requestRedemption({
+    driverId: 'DRV-777',
+    driverName: 'สมชาย ทดสอบสต็อก',
+    rewardId: 'RWD-TEST-JACKET'
+  });
+  assert.strictEqual(req1.status, 'PENDING_APPROVAL');
+
+  // Second request before decision must be blocked because pending requests reserve remaining stock!
+  assert.throws(
+    () => TTMK_POINTS_ENGINE.requestRedemption({ driverId: 'DRV-777', driverName: 'สมชาย', rewardId: 'RWD-TEST-JACKET' }),
+    /ถูกส่งคำขอรออนุมัติครบจำนวนคงเหลือ|หมดสต็อก/
+  );
+
+  // 4. Rejecting req1 must NOT deduct points or stock!
+  const rej = TTMK_POINTS_ENGINE.decideRedemption(req1.redemptionId, 'REJECTED', 'Taweesak.kom');
+  assert.strictEqual(rej.balanceAfter, 25);
+  assert.strictEqual(TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === 'RWD-TEST-JACKET').stockRemaining, 1);
+
+  // 5. Re-request and APPROVE -> must deduct 10 points AND decrement stockRemaining from 1 -> 0
+  const req2 = TTMK_POINTS_ENGINE.requestRedemption({
+    driverId: 'DRV-777',
+    driverName: 'สมชาย ทดสอบสต็อก',
+    rewardId: 'RWD-TEST-JACKET'
+  });
+  const app = TTMK_POINTS_ENGINE.decideRedemption(req2.redemptionId, 'APPROVED', 'Taweesak.kom');
+  assert.strictEqual(app.balanceAfter, 15);
+  assert.strictEqual(app.rewardAfter.stockRemaining, 0);
+
+  // 6. When stockRemaining == 0, further requests are blocked immediately
+  assert.throws(
+    () => TTMK_POINTS_ENGINE.requestRedemption({ driverId: 'DRV-777', driverName: 'สมชาย', rewardId: 'RWD-TEST-JACKET' }),
+    /หมดสต็อก/
+  );
+
+  // 7. Restock +3 and delete item cleanly
+  const restocked = TTMK_POINTS_ENGINE.adjustRewardStock('RWD-TEST-JACKET', 3, 'Taweesak.kom');
+  assert.strictEqual(restocked.stockRemaining, 3);
+  const delRes = TTMK_POINTS_ENGINE.deleteRewardItem('RWD-TEST-JACKET');
+  assert.ok(Array.isArray(delRes));
+  assert.strictEqual(TTMK_POINTS_ENGINE.loadCatalog().some((x) => x.id === 'RWD-TEST-JACKET'), false);
+});
+
+test('7.2 Dynamic Point_Rules: PER_TRIP maxPerDay cap, custom point value, 7-day Streak Bonus & Hash-Chain integrity', () => {
+  // 1. Switch ALCOHOL_CHECK to PER_TRIP (+2 pts per trip, max 2 trips/day)
+  TTMK_POINTS_ENGINE.upsertPointRule({
+    eventType: 'ALCOHOL_CHECK',
+    label: 'ตรวจแอลกอฮอล์ต่อรอบงาน',
+    points: 2,
+    frequency: 'PER_TRIP',
+    maxPerDay: 2,
+    enabled: true
+  });
+
+  const t1 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'ALCOHOL_CHECK',
+    driverId: 'DRV-888',
+    driverName: 'วีระ หลายเที่ยว',
+    vehiclePlate: '72-8297',
+    date: '2026-12-28',
+    refId: 'TRIP-1'
+  });
+  const t2 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'ALCOHOL_CHECK',
+    driverId: 'DRV-888',
+    driverName: 'วีระ หลายเที่ยว',
+    vehiclePlate: '72-8297',
+    date: '2026-12-28',
+    refId: 'TRIP-2'
+  });
+  const t3 = TTMK_POINTS_ENGINE.awardPoints({
+    eventType: 'ALCOHOL_CHECK',
+    driverId: 'DRV-888',
+    driverName: 'วีระ หลายเที่ยว',
+    vehiclePlate: '72-8297',
+    date: '2026-12-28',
+    refId: 'TRIP-3'
+  });
+
+  assert.strictEqual(t1.created, true);
+  assert.strictEqual(t1.entry.pointsDelta, 2);
+  assert.strictEqual(t2.created, true);
+  assert.strictEqual(t2.entry.pointsDelta, 2);
+  assert.strictEqual(t3.created, false);
+  assert.strictEqual(t3.capReached, true, '3rd trip on same day must be capped by maxPerDay=2');
+
+  // 2. Restore default rules and test 7-day consecutive STREAK_7D_BONUS (+5 pts on day 7)
+  TTMK_POINTS_ENGINE.resetPointRulesToDefault();
+  let seventhDayRes = null;
+  for (let d = 1; d <= 7; d++) {
+    const dt = `2026-11-0${d}`;
+    seventhDayRes = TTMK_POINTS_ENGINE.awardPoints({
+      eventType: 'TRUCK_INSPECT',
+      driverId: 'DRV-999',
+      driverName: 'ทวีศักดิ์ วินัยดี',
+      vehiclePlate: '72-8297',
+      date: dt,
+      refId: `CHK-${d}`
+    });
+  }
+  assert.strictEqual(seventhDayRes.created, true);
+  assert.ok(Array.isArray(seventhDayRes.streakBonuses) && seventhDayRes.streakBonuses.length === 1, '7th consecutive day must auto-award STREAK_7D_BONUS');
+  assert.strictEqual(seventhDayRes.streakBonuses[0].pointsDelta, 5);
+  assert.strictEqual(seventhDayRes.balance, 7 + 5);
+
+  // 3. Verify Append-Only Hash-Chain integrity across all new operations
+  const chainCheck = TTMK_POINTS_ENGINE.verifyLedgerIntegrity();
+  assert.strictEqual(chainCheck.valid, true, 'Points_Ledger Hash-Chain must remain 100% valid after CRUD, redemptions, streaks, and manual bonuses');
 });
 
 (async () => {

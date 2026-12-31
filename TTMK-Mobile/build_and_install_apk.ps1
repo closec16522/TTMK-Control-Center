@@ -1,3 +1,4 @@
+param([switch]$SkipAdb)
 $ErrorActionPreference = "Stop"
 
 $sdkRoot = "C:\Users\Administrator\AppData\Local\Android\Sdk"
@@ -95,7 +96,7 @@ $finalApk = "c:\TTMK\TTMK-Mobile\TTMK-Mobile-Driver.apk"
 & $apksigner sign --ks $keystore --ks-pass pass:android --key-pass pass:android --out $finalApk $alignedApk
 Write-Host "APK Ready: $finalApk ($((Get-Item $finalApk).Length) bytes)"
 
-if (Test-Path $adbFlow) {
+if ((-not $SkipAdb) -and (Test-Path $adbFlow)) {
     $devOut = & $adbFlow devices
     if ($devOut -match "$deviceSerial\s+device") {
         & $adbFlow -s $deviceSerial shell am force-stop com.ttmk.driver.mobile

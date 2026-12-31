@@ -1064,25 +1064,257 @@
   })();
 
   // ==========================================================================
-  // 3. APPEND-ONLY DRIVER POINTS LEDGER & REWARD REDEMPTION ENGINE
+  // 3. APPEND-ONLY DRIVER POINTS LEDGER, DYNAMIC RULES & REWARD CATALOG ENGINE
   // ==========================================================================
   const TTMK_POINTS_ENGINE = (() => {
     const LEDGER_KEY = 'TTMK_POINTS_LEDGER_V1';
     const REDEMPTIONS_KEY = 'TTMK_REWARD_REDEMPTIONS_V1';
+    const CATALOG_KEY = 'TTMK_REWARD_CATALOG_V1';
+    const RULES_KEY = 'TTMK_POINT_RULES_V1';
 
-    const POINT_RULES = {
-      TRUCK_INSPECT: 1,
-      ALCOHOL_CHECK: 1,
-      QUARTERLY_AUDIT: 10
-    };
-
-    const REWARD_CATALOG = [
-      { id: 'RWD-CAFE-50', name: 'คูปองเครื่องดื่ม Café Amazon 50 บาท', pointsCost: 15, icon: '☕', stock: 'พร้อมแลก', category: 'เครื่องดื่ม' },
-      { id: 'RWD-7ELEVEN-100', name: 'บัตรกำนัล 7-Eleven มูลค่า 100 บาท', pointsCost: 30, icon: '🏪', stock: 'พร้อมแลก', category: 'คูปองแทนเงินสด' },
-      { id: 'RWD-LOTUS-200', name: 'บัตรของขวัญ Lotus’s / Big C 200 บาท', pointsCost: 55, icon: '🛒', stock: 'พร้อมแลก', category: 'ของใช้ครอบครัว' },
-      { id: 'RWD-JACKET-TTMK', name: 'เสื้อแจ็คเก็ตสะท้อนแสง TTMK Pro Edition', pointsCost: 90, icon: '🦺', stock: 'จำนวนจำกัด', category: 'อุปกรณ์พรีเมียม' },
-      { id: 'RWD-BONUS-500', name: 'โบนัสพิเศษพนักงานขับรถดีเด่น 500 บาท', pointsCost: 140, icon: '🏆', stock: 'รางวัลใหญ่', category: 'เงินรางวัลพิเศษ' }
+    const DEFAULT_POINT_RULES_LIST = [
+      { eventType: 'ALCOHOL_CHECK', label: 'ตรวจวัดแอลกอฮอล์ & ความดัน', points: 1, frequency: 'DAILY', maxPerDay: 1, streakDays: 0, enabled: true },
+      { eventType: 'TRUCK_INSPECT', label: 'ตรวจสภาพรถ 6 ล้อ (F-CAM-032)', points: 1, frequency: 'DAILY', maxPerDay: 1, streakDays: 0, enabled: true },
+      { eventType: 'TIRE_CHECK', label: 'บันทึกข้อมูลยาง 6 เส้น / สลับยาง', points: 3, frequency: 'WEEKLY_PLATE', maxPerDay: 1, streakDays: 0, enabled: true },
+      { eventType: 'QUARTERLY_AUDIT', label: 'ตรวจอุปกรณ์ติดรถครบ 3 เดือน', points: 10, frequency: 'QUARTERLY_PLATE', maxPerDay: 1, streakDays: 0, enabled: true },
+      { eventType: 'POLICY_ACK', label: 'อ่านและเซ็นรับทราบเอกสารนโยบาย', points: 2, frequency: 'ONCE_PER_REF', maxPerDay: 5, streakDays: 0, enabled: true },
+      { eventType: 'STREAK_7D_BONUS', label: 'โบนัสส่งผลตรวจต่อเนื่องครบ 7 วัน', points: 5, frequency: 'STREAK_MILESTONE', maxPerDay: 1, streakDays: 7, enabled: true },
+      { eventType: 'STREAK_30D_BONUS', label: 'โบนัสส่งผลตรวจต่อเนื่องครบ 30 วัน', points: 25, frequency: 'STREAK_MILESTONE', maxPerDay: 1, streakDays: 30, enabled: true }
     ];
+
+    const DEFAULT_REWARD_CATALOG = [
+      { id: 'RWD-CAFE-50', name: 'คูปองเครื่องดื่ม Café Amazon 50 บาท', pointsCost: 15, icon: '☕', stockTotal: 30, stockRemaining: 30, stock: 'คงเหลือ 30 ชิ้น', imageUrl: '', status: 'ACTIVE', category: 'เครื่องดื่ม', description: 'คูปองเครื่องดื่มร้อน/เย็น มูลค่า 50 บาท' },
+      { id: 'RWD-7ELEVEN-100', name: 'บัตรกำนัล 7-Eleven มูลค่า 100 บาท', pointsCost: 30, icon: '🏪', stockTotal: 25, stockRemaining: 25, stock: 'คงเหลือ 25 ชิ้น', imageUrl: '', status: 'ACTIVE', category: 'คูปองแทนเงินสด', description: 'ใช้ซื้อสินค้าที่ร้าน 7-Eleven ทุกสาขา' },
+      { id: 'RWD-LOTUS-200', name: 'บัตรของขวัญ Lotus’s / Big C 200 บาท', pointsCost: 55, icon: '🛒', stockTotal: 15, stockRemaining: 15, stock: 'คงเหลือ 15 ชิ้น', imageUrl: '', status: 'ACTIVE', category: 'ของใช้ครอบครัว', description: 'บัตรของขวัญห้างสรรพสินค้าสำหรับครอบครัว' },
+      { id: 'RWD-JACKET-TTMK', name: 'เสื้อแจ็คเก็ตสะท้อนแสง TTMK Pro Edition', pointsCost: 90, icon: '🦺', stockTotal: 10, stockRemaining: 10, stock: 'คงเหลือ 10 ชิ้น', imageUrl: '', status: 'ACTIVE', category: 'อุปกรณ์พรีเมียม', description: 'เสื้อแจ็คเก็ตเซฟตี้สะท้อนแสงเกรดพรีเมียม' },
+      { id: 'RWD-BONUS-500', name: 'โบนัสพิเศษพนักงานขับรถดีเด่น 500 บาท', pointsCost: 140, icon: '🏆', stockTotal: 5, stockRemaining: 5, stock: 'คงเหลือ 5 ชิ้น', imageUrl: '', status: 'ACTIVE', category: 'เงินรางวัลพิเศษ', description: 'เงินรางวัลโบนัสโอนเข้าบัญชีพร้อมรอบค่าเที่ยว' }
+    ];
+
+    function formatStockBadgeText(rem) {
+      const n = Number(rem);
+      if (!Number.isFinite(n) || n < 0) return 'พร้อมแลก';
+      if (n === 0) return 'ของหมด (0)';
+      if (n <= 3) return `ใกล้หมด (เหลือ ${n} ชิ้น)`;
+      return `คงเหลือ ${n} ชิ้น`;
+    }
+
+    function normalizeCatalogItem(item, idx = 0) {
+      const total = item.stockTotal !== undefined && item.stockTotal !== null && item.stockTotal !== ''
+        ? Math.max(0, parseInt(item.stockTotal, 10) || 0)
+        : (item.stockRemaining !== undefined ? Math.max(0, parseInt(item.stockRemaining, 10) || 0) : 20);
+      const rem = item.stockRemaining !== undefined && item.stockRemaining !== null && item.stockRemaining !== ''
+        ? Math.max(0, parseInt(item.stockRemaining, 10) || 0)
+        : total;
+      const st = String(item.status || 'ACTIVE').toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+      return {
+        id: String(item.id || item.rewardId || `RWD-${Date.now().toString().slice(-6)}-${idx}`).trim(),
+        name: String(item.name || item.rewardName || 'ของรางวัลพนักงาน').trim(),
+        category: String(item.category || 'ทั่วไป').trim(),
+        pointsCost: Math.max(1, parseInt(item.pointsCost, 10) || 10),
+        stockTotal: Math.max(total, rem),
+        stockRemaining: rem,
+        stock: formatStockBadgeText(rem),
+        icon: String(item.icon || '🎁').trim() || '🎁',
+        imageUrl: String(item.imageUrl || '').trim(),
+        status: st,
+        description: String(item.description || '').trim(),
+        updatedBy: String(item.updatedBy || 'Taweesak.kom'),
+        updatedAt: item.updatedAt || new Date().toISOString()
+      };
+    }
+
+    function loadCatalog() {
+      try {
+        const raw = storage.getItem(CATALOG_KEY);
+        if (!raw) return DEFAULT_REWARD_CATALOG.map((x, i) => normalizeCatalogItem(x, i));
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          return DEFAULT_REWARD_CATALOG.map((x, i) => normalizeCatalogItem(x, i));
+        }
+        return parsed.map((x, i) => normalizeCatalogItem(x, i));
+      } catch (_) {
+        return DEFAULT_REWARD_CATALOG.map((x, i) => normalizeCatalogItem(x, i));
+      }
+    }
+
+    function saveCatalog(list) {
+      const normalized = (Array.isArray(list) ? list : []).map((x, i) => normalizeCatalogItem(x, i));
+      storage.setItem(CATALOG_KEY, JSON.stringify(normalized));
+      return normalized;
+    }
+
+    function getRewardCatalog(options = {}) {
+      const all = loadCatalog();
+      return options && options.includeInactive ? all : all.filter((r) => r.status !== 'INACTIVE');
+    }
+
+    function upsertRewardItem(itemInput = {}, updatedBy = 'Taweesak.kom') {
+      const name = String(itemInput.name || '').trim();
+      if (!name) throw new Error('กรุณาระบุชื่อของรางวัล');
+      const cost = parseInt(itemInput.pointsCost, 10);
+      if (!Number.isFinite(cost) || cost < 1) throw new Error('คะแนนที่ใช้แลกต้องมากกว่า 0 คะแนน');
+
+      const catalog = loadCatalog();
+      const targetId = String(itemInput.id || '').trim() || `RWD-${Date.now().toString().slice(-6)}`;
+      const existingIdx = catalog.findIndex((r) => r.id === targetId);
+      const prev = existingIdx >= 0 ? catalog[existingIdx] : {};
+
+      const rem = itemInput.stockRemaining !== undefined && itemInput.stockRemaining !== ''
+        ? Math.max(0, parseInt(itemInput.stockRemaining, 10) || 0)
+        : (prev.stockRemaining !== undefined ? prev.stockRemaining : 10);
+      const tot = itemInput.stockTotal !== undefined && itemInput.stockTotal !== ''
+        ? Math.max(rem, parseInt(itemInput.stockTotal, 10) || 0)
+        : Math.max(rem, prev.stockTotal || rem);
+
+      const merged = normalizeCatalogItem({
+        ...prev,
+        ...itemInput,
+        id: targetId,
+        name,
+        pointsCost: cost,
+        stockTotal: tot,
+        stockRemaining: rem,
+        imageUrl: itemInput.imageUrl !== undefined ? String(itemInput.imageUrl || '').trim() : (prev.imageUrl || ''),
+        updatedBy,
+        updatedAt: new Date().toISOString()
+      });
+
+      if (existingIdx >= 0) catalog[existingIdx] = merged;
+      else catalog.unshift(merged);
+
+      saveCatalog(catalog);
+      notifyCrossTab('reward_catalog_updated', merged);
+      return merged;
+    }
+
+    function adjustRewardStock(rewardId, amount, mode = 'SET', updatedBy = 'Taweesak.kom') {
+      const catalog = loadCatalog();
+      const idx = catalog.findIndex((r) => r.id === rewardId);
+      if (idx === -1) throw new Error('ไม่พบรายการของรางวัล');
+      const cur = catalog[idx];
+      const num = parseInt(amount, 10) || 0;
+      const nextRem = String(mode).toUpperCase() === 'ADD'
+        ? Math.max(0, cur.stockRemaining + num)
+        : Math.max(0, num);
+      const nextTot = Math.max(cur.stockTotal, nextRem);
+      catalog[idx] = normalizeCatalogItem({
+        ...cur,
+        stockRemaining: nextRem,
+        stockTotal: nextTot,
+        updatedBy,
+        updatedAt: new Date().toISOString()
+      });
+      saveCatalog(catalog);
+      notifyCrossTab('reward_catalog_updated', catalog[idx]);
+      return catalog[idx];
+    }
+
+    function deleteRewardItem(rewardId) {
+      const catalog = loadCatalog();
+      const next = catalog.filter((r) => r.id !== rewardId);
+      if (next.length === catalog.length) throw new Error('ไม่พบของรางวัลที่ต้องการลบ');
+      storage.setItem(CATALOG_KEY, JSON.stringify(next));
+      notifyCrossTab('reward_catalog_updated', { deletedId: rewardId });
+      return next;
+    }
+
+    function loadPointRulesList() {
+      try {
+        const raw = storage.getItem(RULES_KEY);
+        if (!raw) return DEFAULT_POINT_RULES_LIST.map((r) => Object.assign({}, r));
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          return DEFAULT_POINT_RULES_LIST.map((r) => Object.assign({}, r));
+        }
+        // Merge defaults so newly added built-in rules always appear alongside customized rules
+        const map = new Map();
+        DEFAULT_POINT_RULES_LIST.forEach((d) => map.set(d.eventType, Object.assign({}, d)));
+        parsed.forEach((p) => {
+          if (p && p.eventType) {
+            const key = String(p.eventType).trim().toUpperCase();
+            map.set(key, Object.assign({}, map.get(key) || {}, p, {
+              eventType: key,
+              points: Math.max(0, parseInt(p.points, 10) || 0),
+              maxPerDay: Math.max(1, parseInt(p.maxPerDay, 10) || 1),
+              streakDays: Math.max(0, parseInt(p.streakDays, 10) || 0),
+              enabled: p.enabled !== false
+            }));
+          }
+        });
+        return Array.from(map.values());
+      } catch (_) {
+        return DEFAULT_POINT_RULES_LIST.map((r) => Object.assign({}, r));
+      }
+    }
+
+    function savePointRulesList(rulesList) {
+      storage.setItem(RULES_KEY, JSON.stringify(rulesList));
+      notifyCrossTab('point_rules_updated', rulesList);
+      return rulesList;
+    }
+
+    function getPointRulesMap() {
+      const map = {};
+      loadPointRulesList().forEach((r) => { map[r.eventType] = r.points; });
+      return map;
+    }
+
+    function upsertPointRule(ruleInput, updatedBy = 'Taweesak.kom') {
+      const evType = String(ruleInput.eventType || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      if (!evType) throw new Error('กรุณาระบุรหัสประเภทกิจกรรม (eventType)');
+      const validFreqs = ['DAILY', 'PER_TRIP', 'WEEKLY', 'WEEKLY_PLATE', 'QUARTERLY_PLATE', 'ONCE_PER_REF', 'STREAK_MILESTONE'];
+      const freq = validFreqs.includes(String(ruleInput.frequency || '').toUpperCase())
+        ? String(ruleInput.frequency).toUpperCase()
+        : 'DAILY';
+
+      const list = loadPointRulesList();
+      const idx = list.findIndex((r) => r.eventType === evType);
+      const prev = idx >= 0 ? list[idx] : {};
+      const updated = {
+        ...prev,
+        ...ruleInput,
+        eventType: evType,
+        label: String(ruleInput.label || prev.label || evType).trim(),
+        points: Math.max(0, parseInt(ruleInput.points !== undefined ? ruleInput.points : prev.points, 10) || 0),
+        frequency: freq,
+        maxPerDay: Math.max(1, parseInt(ruleInput.maxPerDay !== undefined ? ruleInput.maxPerDay : (prev.maxPerDay || 1), 10) || 1),
+        streakDays: Math.max(0, parseInt(ruleInput.streakDays !== undefined ? ruleInput.streakDays : (prev.streakDays || 0), 10) || 0),
+        enabled: ruleInput.enabled !== undefined ? Boolean(ruleInput.enabled) : (prev.enabled !== false),
+        updatedBy,
+        updatedAt: new Date().toISOString()
+      };
+      if (idx >= 0) list[idx] = updated;
+      else list.push(updated);
+      savePointRulesList(list);
+      return updated;
+    }
+
+    function resetPointRulesToDefault() {
+      storage.removeItem(RULES_KEY);
+      const fresh = loadPointRulesList();
+      notifyCrossTab('point_rules_updated', fresh);
+      return fresh;
+    }
+
+    function syncRemoteConfig({ catalog, rules } = {}) {
+      if (Array.isArray(catalog) && catalog.length > 0) {
+        saveCatalog(catalog);
+      }
+      if (Array.isArray(rules) && rules.length > 0) {
+        savePointRulesList(rules);
+      }
+    }
+
+    function getIsoWeekTag(dateLike) {
+      const iso = toIsoDateOnly(dateLike);
+      const [y, m, d] = iso.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      const dayNum = dt.getUTCDay() || 7;
+      dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+      const weekNo = Math.ceil((((dt - yearStart) / 86400000) + 1) / 7);
+      return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+    }
 
     function loadLedger() {
       try {
@@ -1111,26 +1343,42 @@
     }
 
     /**
-     * Build canonical backend-compatible Idempotency Key:
-     * - Alcohol Check (+1): YYYY-MM-DD_DRV-001_ALCOHOL
-     * - Truck Inspect (+1): YYYY-MM-DD_DRV-001_TRUCK
-     * - Quarterly Audit (+10): QUARTER_YYYY-QN_PLATE
+     * Build canonical backend-compatible Idempotency Key across all frequency modes:
+     * - DAILY Alcohol (+1): YYYY-MM-DD_DRV-001_ALCOHOL
+     * - DAILY Truck (+1):   YYYY-MM-DD_DRV-001_TRUCK
+     * - QUARTERLY_PLATE:    QUARTER_YYYY-QN_PLATE
+     * - PER_TRIP:           YYYY-MM-DD_DRV-001_ALCOHOL_TRIP2
+     * - WEEKLY / WEEKLY_PLATE / ONCE_PER_REF
      */
-    function buildIdempotencyKey({ eventType, driverId, vehiclePlate, date }) {
+    function buildIdempotencyKey({ eventType, driverId, vehiclePlate, date, frequency, tripIndex = 1, refId = '' }) {
       const drv = String(driverId || 'DRV-UNKNOWN').trim().toUpperCase();
       const isoDay = toIsoDateOnly(date);
-      if (eventType === 'ALCOHOL_CHECK') {
-        return `${isoDay}_${drv}_ALCOHOL`;
-      }
-      if (eventType === 'TRUCK_INSPECT') {
-        return `${isoDay}_${drv}_TRUCK`;
-      }
-      if (eventType === 'QUARTERLY_AUDIT') {
+      const rules = loadPointRulesList();
+      const matchedRule = rules.find((r) => r.eventType === eventType);
+      const freq = String(frequency || (matchedRule && matchedRule.frequency) || 'DAILY').toUpperCase();
+      const shortTag = eventType === 'ALCOHOL_CHECK' ? 'ALCOHOL' : (eventType === 'TRUCK_INSPECT' ? 'TRUCK' : String(eventType || 'EVENT').toUpperCase());
+
+      if (freq === 'QUARTERLY_PLATE' || eventType === 'QUARTERLY_AUDIT') {
         const qTag = getQuarterTag(date);
         const plateKey = normalizePlateKey(vehiclePlate || drv);
         return `QUARTER_${qTag}_${plateKey}`;
       }
-      return `CUSTOM_${isoDay}_${drv}_${String(eventType || 'EVENT').toUpperCase()}`;
+      if (freq === 'PER_TRIP') {
+        return `${isoDay}_${drv}_${shortTag}_TRIP${Math.max(1, parseInt(tripIndex, 10) || 1)}`;
+      }
+      if (freq === 'WEEKLY') {
+        return `WEEK_${getIsoWeekTag(date)}_${drv}_${shortTag}`;
+      }
+      if (freq === 'WEEKLY_PLATE') {
+        return `WEEK_${getIsoWeekTag(date)}_${normalizePlateKey(vehiclePlate || drv)}_${shortTag}`;
+      }
+      if (freq === 'ONCE_PER_REF') {
+        return `REF_${drv}_${shortTag}_${normalizePlateKey(refId || isoDay)}`;
+      }
+      if (eventType === 'ALCOHOL_CHECK' || eventType === 'TRUCK_INSPECT') {
+        return `${isoDay}_${drv}_${shortTag}`;
+      }
+      return `CUSTOM_${isoDay}_${drv}_${shortTag}`;
     }
 
     function computeEntryHash(prevHash, entryCore) {
@@ -1212,21 +1460,157 @@
       };
     }
 
-    function awardPoints({ eventType, driverId, driverName, vehiclePlate, date, refId }) {
-      if (!Object.prototype.hasOwnProperty.call(POINT_RULES, eventType)) {
+    function evaluateAndAwardStreakBonus(driverId, driverName, vehiclePlate, refDate) {
+      const drv = String(driverId || '').trim().toUpperCase();
+      const rules = loadPointRulesList().filter((r) => r.frequency === 'STREAK_MILESTONE' && r.enabled && r.streakDays >= 2 && r.points > 0);
+      if (!rules.length) return [];
+
+      const ledger = loadLedger().filter((e) => e.driverId === drv && (e.eventType === 'ALCOHOL_CHECK' || e.eventType === 'TRUCK_INSPECT'));
+      const activeDays = new Set();
+      ledger.forEach((e) => {
+        const m = String(e.idempotencyKey || '').match(/^(\d{4}-\d{2}-\d{2})_/);
+        if (m) activeDays.add(m[1]);
+      });
+
+      const endIso = toIsoDateOnly(refDate);
+      if (!activeDays.has(endIso)) return [];
+
+      let streak = 0;
+      const [y, mo, da] = endIso.split('-').map(Number);
+      const cursor = new Date(Date.UTC(y, mo - 1, da));
+      while (true) {
+        const curIso = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, '0')}-${String(cursor.getUTCDate()).padStart(2, '0')}`;
+        if (!activeDays.has(curIso)) break;
+        streak++;
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+      }
+
+      const bonuses = [];
+      rules.forEach((sr) => {
+        if (streak > 0 && streak % sr.streakDays === 0) {
+          const cycleIdx = Math.floor(streak / sr.streakDays);
+          const idem = `STREAK_${sr.streakDays}D_${drv}_${endIso}_C${cycleIdx}`;
+          const res = appendLedgerEntry({
+            driverId: drv,
+            driverName,
+            vehiclePlate,
+            eventType: sr.eventType,
+            pointsDelta: sr.points,
+            idempotencyKey: idem,
+            refId: `STREAK_${streak}D`,
+            verifiedBy: 'AUTO_STREAK_ENGINE'
+          });
+          if (res.created) bonuses.push(res.entry);
+        }
+      });
+      return bonuses;
+    }
+
+    function awardPoints({ eventType, driverId, driverName, vehiclePlate, date, refId, tripIndex }) {
+      const rules = loadPointRulesList();
+      const rule = rules.find((r) => r.eventType === eventType);
+      if (!rule) {
         throw new Error(`Unsupported point eventType: ${eventType}`);
       }
-      const idempotencyKey = buildIdempotencyKey({ eventType, driverId, vehiclePlate, date });
-      const pointsDelta = POINT_RULES[eventType];
-      return appendLedgerEntry({
+      const drv = String(driverId || '').trim().toUpperCase();
+      if (!rule.enabled || rule.points <= 0) {
+        return {
+          created: false,
+          duplicateIgnored: false,
+          ruleDisabled: true,
+          disabled: true,
+          balance: getDriverPointsSummary(drv).confirmedBalance
+        };
+      }
+
+      const isoDay = toIsoDateOnly(date);
+      let effectiveTripIdx = tripIndex;
+      if (rule.frequency === 'PER_TRIP') {
+        const todayCount = loadLedger().filter(
+          (e) => e.driverId === drv && e.eventType === eventType && String(e.idempotencyKey || '').startsWith(`${isoDay}_`)
+        ).length;
+        if (!effectiveTripIdx) effectiveTripIdx = todayCount + 1;
+        if (todayCount >= (rule.maxPerDay || 1)) {
+          return {
+            created: false,
+            duplicateIgnored: true,
+            dailyCapReached: true,
+            capReached: true,
+            maxPerDay: rule.maxPerDay,
+            balance: getDriverPointsSummary(drv).confirmedBalance
+          };
+        }
+      }
+
+      const idempotencyKey = buildIdempotencyKey({
+        eventType,
+        driverId,
+        vehiclePlate,
+        date,
+        frequency: rule.frequency,
+        tripIndex: effectiveTripIdx,
+        refId
+      });
+      const res = appendLedgerEntry({
         driverId,
         driverName,
         vehiclePlate,
         eventType,
-        pointsDelta,
+        pointsDelta: rule.points,
         idempotencyKey,
         refId: refId || eventType,
-        verifiedBy: 'AUTO_RULE_V1'
+        verifiedBy: 'AUTO_RULE_V2'
+      });
+
+      if (res.created && (eventType === 'ALCOHOL_CHECK' || eventType === 'TRUCK_INSPECT')) {
+        const streakAwarded = evaluateAndAwardStreakBonus(driverId, driverName, vehiclePlate, date);
+        if (streakAwarded.length > 0) {
+          res.streakBonuses = streakAwarded;
+          res.balance = getDriverPointsSummary(drv).confirmedBalance;
+        }
+      }
+      return res;
+    }
+
+    /**
+     * Admin manual bonus (+N) or point adjustment (-N) stored strictly Append-Only in Points_Ledger
+     */
+    function awardManualAdjustment({
+      driverId,
+      driverName = '',
+      vehiclePlate = '-',
+      pointsDelta,
+      reason = '',
+      awardedBy = '',
+      adminName = '',
+      idempotencyKey = ''
+    }) {
+      const drv = String(driverId || '').trim().toUpperCase();
+      if (!drv) throw new Error('กรุณาระบุพนักงานขับรถ');
+      const delta = parseInt(pointsDelta, 10);
+      if (!Number.isFinite(delta) || delta === 0) {
+        throw new Error('จำนวนคะแนนที่ปรับต้องไม่เป็น 0');
+      }
+      const cleanReason = String(reason || '').trim();
+      if (!cleanReason) {
+        throw new Error('กรุณาระบุเหตุผลในการเพิ่ม/ปรับลดคะแนน');
+      }
+      if (delta < 0) {
+        const cur = getDriverPointsSummary(drv);
+        if (cur.confirmedBalance + delta < 0) {
+          throw new Error(`ไม่สามารถหักเกินแต้มคงเหลือได้ (มีอยู่ ${cur.confirmedBalance} แต้ม)`);
+        }
+      }
+      const idem = idempotencyKey || `MANUAL_${drv}_${Date.now()}_${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+      return appendLedgerEntry({
+        driverId: drv,
+        driverName,
+        vehiclePlate,
+        eventType: delta > 0 ? 'ADMIN_BONUS' : 'ADMIN_ADJUST',
+        pointsDelta: delta,
+        idempotencyKey: idem,
+        refId: cleanReason.slice(0, 140),
+        verifiedBy: awardedBy || adminName || 'Taweesak.kom'
       });
     }
 
@@ -1263,8 +1647,22 @@
     function requestRedemption({ driverId, driverName = '', phone = '', rewardId, customReward }) {
       const drv = String(driverId || '').trim().toUpperCase();
       if (!drv) throw new Error('กรุณาระบุรหัสพนักงานขับรถ');
-      const reward = customReward || REWARD_CATALOG.find((r) => r.id === rewardId);
+      const catalog = loadCatalog();
+      const reward = customReward || catalog.find((r) => r.id === rewardId);
       if (!reward) throw new Error('ไม่พบรายการของรางวัลที่เลือก');
+      if (reward.status === 'INACTIVE') throw new Error('รายการของรางวัลนี้ปิดรับแลกชั่วคราว');
+
+      const list = loadRedemptions();
+      if (reward.stockRemaining !== undefined && Number.isFinite(Number(reward.stockRemaining))) {
+        const remStock = Number(reward.stockRemaining);
+        if (remStock <= 0) {
+          throw new Error(`ของรางวัล "${reward.name}" หมดสต็อกชั่วคราว (คงเหลือ 0 ชิ้น)`);
+        }
+        const pendingForItem = list.filter((r) => r.rewardId === reward.id && r.status === 'PENDING_APPROVAL').length;
+        if (remStock - pendingForItem <= 0) {
+          throw new Error(`ของรางวัล "${reward.name}" ถูกส่งคำขอรออนุมัติครบจำนวนคงเหลือ (${remStock} ชิ้น) แล้ว`);
+        }
+      }
 
       const summary = getDriverPointsSummary(drv);
       if (summary.availableToRequest < reward.pointsCost) {
@@ -1272,8 +1670,6 @@
           `คะแนนไม่เพียงพอ (คงเหลือใช้แลกได้ ${summary.availableToRequest} คะแนน, ต้องการ ${reward.pointsCost} คะแนน)`
         );
       }
-
-      const list = loadRedemptions();
       const req = {
         redemptionId: `RDM-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
         requestedAt: new Date().toISOString(),
@@ -1313,7 +1709,13 @@
         return { alreadyDecided: true, redemption: target };
       }
 
+      let rewardAfter = null;
       if (norm === 'APPROVED') {
+        const catalog = loadCatalog();
+        const cIdx = catalog.findIndex((c) => c.id === target.rewardId);
+        if (cIdx >= 0 && Number(catalog[cIdx].stockRemaining) <= 0) {
+          throw new Error(`สต็อกของรางวัล "${target.rewardName}" หมดแล้ว (0 ชิ้น) กรุณาเติมสต็อกก่อนอนุมัติ`);
+        }
         const currentSummary = getDriverPointsSummary(target.driverId);
         if (currentSummary.confirmedBalance < target.pointsCost) {
           throw new Error('คะแนนสะสมจริงของพนักงานไม่พอสำหรับการอนุมัติ');
@@ -1329,6 +1731,22 @@
           verifiedBy: approver
         });
         target.ledgerRefId = ledgerRes.entry.ledgerId;
+
+        // Deduct remaining inventory by 1 ONLY on Admin Approval
+        if (cIdx >= 0) {
+          const nextRem = Math.max(0, Number(catalog[cIdx].stockRemaining) - 1);
+          catalog[cIdx] = normalizeCatalogItem({
+            ...catalog[cIdx],
+            stockRemaining: nextRem,
+            updatedBy: approver,
+            updatedAt: new Date().toISOString()
+          });
+          rewardAfter = catalog[cIdx];
+          saveCatalog(catalog);
+          notifyCrossTab('reward_catalog_updated', catalog[cIdx]);
+        }
+      } else {
+        rewardAfter = loadCatalog().find((c) => c.id === target.rewardId) || null;
       }
 
       target.status = norm;
@@ -1343,6 +1761,7 @@
       return {
         alreadyDecided: false,
         redemption: target,
+        rewardAfter,
         balanceAfter: getDriverPointsSummary(target.driverId).confirmedBalance
       };
     }
@@ -1350,15 +1769,29 @@
     function resetForTests() {
       storage.removeItem(LEDGER_KEY);
       storage.removeItem(REDEMPTIONS_KEY);
+      storage.removeItem(CATALOG_KEY);
+      storage.removeItem(RULES_KEY);
     }
 
-    return {
+    const engineApi = {
       LEDGER_KEY,
       REDEMPTIONS_KEY,
-      POINT_RULES,
-      REWARD_CATALOG,
+      CATALOG_KEY,
+      RULES_KEY,
+      get POINT_RULES() { return getPointRulesMap(); },
+      get REWARD_CATALOG() { return getRewardCatalog({ includeInactive: false }); },
+      getRewardCatalog,
+      loadCatalog,
+      upsertRewardItem,
+      adjustRewardStock,
+      deleteRewardItem,
+      loadPointRulesList,
+      upsertPointRule,
+      resetPointRulesToDefault,
+      syncRemoteConfig,
       buildIdempotencyKey,
       awardPoints,
+      awardManualAdjustment,
       appendLedgerEntry,
       verifyLedgerIntegrity,
       getDriverPointsSummary,
@@ -1368,6 +1801,7 @@
       loadRedemptions,
       resetForTests
     };
+    return engineApi;
   })();
 
   // ==========================================================================

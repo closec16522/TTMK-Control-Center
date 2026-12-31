@@ -39,10 +39,11 @@
   ];
 
   const FALLBACK_CATALOG = [
-    { id: 'RWD-01', name: 'บัตรเติมน้ำมัน / กาแฟพันธุ์ไทย 100 บาท', pointsCost: 30, category: 'เครื่องดื่ม & เดินทาง', icon: '☕' },
-    { id: 'RWD-02', name: 'เสื้อโปโล TTMK Safety Champion Limited', pointsCost: 60, category: 'เครื่องแต่งกาย', icon: '👕' },
-    { id: 'RWD-03', name: 'บัตรของขวัญ Lotus / Big C มูลค่า 300 บาท', pointsCost: 90, category: 'ของใช้ในครัวเรือน', icon: '🛒' },
-    { id: 'RWD-04', name: 'โบนัสพิเศษพนักงานขับรถดีเด่น 500 บาท', pointsCost: 150, category: 'รางวัลเงินสด', icon: '🏆' }
+    { id: 'RWD-CAFE-50', name: 'คูปองเครื่องดื่ม Café Amazon 50 บาท', pointsCost: 15, category: 'เครื่องดื่ม', stockTotal: 30, stockRemaining: 30, imageUrl: '', status: 'ACTIVE', icon: '☕' },
+    { id: 'RWD-FUEL-200', name: 'บัตรเติมน้ำมัน / ชาร์จไฟ มูลค่า 200 บาท', pointsCost: 45, category: 'เดินทาง', stockTotal: 20, stockRemaining: 20, imageUrl: '', status: 'ACTIVE', icon: '⛽' },
+    { id: 'RWD-POLO-TTMK', name: 'เสื้อโปโล TTMK Safety Champion Limited', pointsCost: 60, category: 'เครื่องแต่งกาย', stockTotal: 15, stockRemaining: 15, imageUrl: '', status: 'ACTIVE', icon: '👕' },
+    { id: 'RWD-LOTUS-300', name: 'บัตรของขวัญ Lotus / Big C มูลค่า 300 บาท', pointsCost: 80, category: 'ของใช้ครอบครัว', stockTotal: 15, stockRemaining: 15, imageUrl: '', status: 'ACTIVE', icon: '🛒' },
+    { id: 'RWD-CASH-500', name: 'โบนัสพิเศษพนักงานขับรถดีเด่น 500 บาท', pointsCost: 120, category: 'รางวัลเงินสด', stockTotal: 10, stockRemaining: 10, imageUrl: '', status: 'ACTIVE', icon: '🏆' }
   ];
 
   const MobEntState = {
@@ -71,6 +72,37 @@
         body: JSON.stringify(payload)
       }).catch(() => {});
     } catch (_) {}
+  }
+
+  function normalizeMobileRewardImg(rawUrl) {
+    const s = String(rawUrl || '').trim();
+    if (!s) return '';
+    if (s.startsWith('data:image/')) return s;
+    if (typeof window.normalizeDriveImageUrl === 'function') return window.normalizeDriveImageUrl(s);
+    const m = s.match(/\/file\/d\/([a-zA-Z0-9_-]{15,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+    if (m && m[1]) return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w800`;
+    return s;
+  }
+
+  async function syncMobileRewardsConfigFromGas() {
+    const pe = getPointsEngine();
+    if (!pe || typeof pe.syncRemoteConfig !== 'function') return false;
+    if (typeof isAppOnline === 'function' && !isAppOnline()) return false;
+    try {
+      const base = getGasUrl();
+      const sep = base.includes('?') ? '&' : '?';
+      const res = await fetch(`${base}${sep}action=listRewardsConfig&_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return false;
+      const json = await res.json();
+      if (json && json.success) {
+        pe.syncRemoteConfig({
+          catalog: Array.isArray(json.catalog) && json.catalog.length > 0 ? json.catalog : undefined,
+          rules: Array.isArray(json.rules) && json.rules.length > 0 ? json.rules : undefined
+        });
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   // Self-contained fallback points engine in case offline/older APK runs before telemetry script loads
@@ -253,11 +285,24 @@
   function openRewardsModal() {
     if (!showModal('modal-driver-rewards')) return;
     renderRewardsModalBody();
+    syncMobileRewardsConfigFromGas().then((synced) => {
+      if (synced) renderRewardsModalBody();
+    });
   }
 
   function closeRewardsModal() {
     hideModal('modal-driver-rewards');
     refreshPointsBadge();
+  }
+
+  function formatRuleFreqBadge(rule) {
+    const f = String(rule.frequency || 'DAILY').toUpperCase();
+    if (f === 'PER_TRIP') return `/รอบ (สูงสุด ${rule.maxPerDay || 3}/วัน)`;
+    if (f === 'WEEKLY' || f === 'WEEKLY_PLATE') return '/สัปดาห์';
+    if (f === 'QUARTERLY_PLATE') return '/3 เดือน';
+    if (f === 'ONCE_PER_REF') return '/ฉบับ';
+    if (f === 'STREAK_MILESTONE') return ' โบนัสต่อเนื่อง';
+    return '/วัน';
   }
 
   function renderRewardsModalBody() {
@@ -266,7 +311,16 @@
     const drv = getActiveDriver();
     const pe = getPointsEngine();
     const sum = pe.getDriverPointsSummary(drv.driverId);
-    const catalog = pe.REWARD_CATALOG || FALLBACK_CATALOG;
+    const catalog = typeof pe.getRewardCatalog === 'function'
+      ? pe.getRewardCatalog()
+      : (pe.REWARD_CATALOG || FALLBACK_CATALOG);
+    const enabledRules = typeof pe.loadPointRulesList === 'function'
+      ? pe.loadPointRulesList().filter((r) => r.enabled)
+      : [
+          { label: 'เป่าแอลกอฮอล์', points: 1, frequency: 'DAILY' },
+          { label: 'ตรวจรถ 6 ล้อ', points: 1, frequency: 'DAILY' },
+          { label: 'อุปกรณ์ 3 เดือน', points: 10, frequency: 'QUARTERLY_PLATE' }
+        ];
 
     body.innerHTML = `
       <div style="display:grid; gap:0.75rem;">
@@ -276,33 +330,67 @@
           <div style="font-size:0.78rem; margin-top:0.35rem; opacity:0.92;">
             ใช้แลกได้ตอนนี้: <b>${sum.availableToRequest} แต้ม</b> ${sum.pendingReserved > 0 ? `(รออนุมัติ ${sum.pendingReserved} แต้ม — หักเมื่อ Admin อนุมัติเท่านั้น)` : ''}
           </div>
-          <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.55rem; font-size:0.72rem;">
-            <span style="background:rgba(255,255,255,0.18); padding:0.2rem 0.5rem; border-radius:99px;">🍺 แอลกอฮอล์ +1/วัน</span>
-            <span style="background:rgba(255,255,255,0.18); padding:0.2rem 0.5rem; border-radius:99px;">🚛 ตรวจรถ +1/วัน</span>
-            <span style="background:rgba(255,255,255,0.18); padding:0.2rem 0.5rem; border-radius:99px;">🛡️ อุปกรณ์ 3 เดือน +10</span>
+          <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.55rem; font-size:0.71rem;">
+            ${enabledRules.map((r) => `
+              <span style="background:rgba(255,255,255,0.18); padding:0.2rem 0.5rem; border-radius:99px;">
+                +${r.points} ${esc(String(r.label || r.eventType).split('(')[0].trim())}${esc(formatRuleFreqBadge(r))}
+              </span>
+            `).join('')}
           </div>
         </div>
 
         <div class="ent-card" style="padding:0.85rem;">
-          <div style="font-weight:800; font-size:0.96rem; margin-bottom:0.55rem;">🎁 ของรางวัลที่แลกได้</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.55rem;">
+            <div style="font-weight:800; font-size:0.96rem;">🎁 ของรางวัลที่แลกได้ (${catalog.length})</div>
+            <span style="font-size:0.72rem; color:var(--text-secondary); font-weight:700;">ตัดสต็อกเมื่ออนุมัติ</span>
+          </div>
           <div style="display:grid; gap:0.55rem;">
-            ${catalog.map((rw) => {
-              const ok = sum.availableToRequest >= rw.pointsCost;
-              return `
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; padding:0.65rem; border:1px solid var(--border-subtle); border-radius:0.85rem;">
-                  <div>
-                    <div style="font-weight:800; font-size:0.9rem;">${rw.icon} ${esc(rw.name)}</div>
-                    <div style="font-size:0.78rem; color:var(--text-secondary); font-weight:700;">ใช้ ${rw.pointsCost} คะแนน • ${esc(rw.category)}</div>
+            ${catalog.length === 0
+              ? '<div style="font-size:0.82rem; color:var(--text-muted); text-align:center; padding:1rem 0;">ยังไม่มีรายการของรางวัลที่เปิดให้แลก</div>'
+              : catalog.map((rw) => {
+                const rem = rw.stockRemaining !== undefined ? Number(rw.stockRemaining) : 99;
+                const inStock = rem > 0;
+                const canAfford = sum.availableToRequest >= rw.pointsCost;
+                const ok = inStock && canAfford;
+                const imgSrc = normalizeMobileRewardImg(rw.imageUrl);
+                const stockBadgeStyle = !inStock
+                  ? 'background:#dc2626; color:#fff;'
+                  : rem <= 3
+                    ? 'background:rgba(245,158,11,0.18); color:#b45309;'
+                    : 'background:rgba(16,185,129,0.15); color:#047857;';
+                const btnLabel = !inStock
+                  ? 'ของหมด'
+                  : ok
+                    ? 'แลกรางวัล'
+                    : `ขาด ${rw.pointsCost - sum.availableToRequest}`;
+
+                return `
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; padding:0.65rem; border:1px solid var(--border-subtle); border-radius:0.85rem; ${!inStock ? 'opacity:0.68;' : ''}">
+                    <div style="display:flex; align-items:center; gap:0.6rem; min-width:0; flex:1;">
+                      ${imgSrc
+                        ? `<img src="${esc(imgSrc)}" alt="${esc(rw.name)}" style="width:54px; height:54px; border-radius:0.65rem; object-fit:cover; flex-shrink:0; border:1px solid var(--border-subtle);">`
+                        : `<div style="width:46px; height:46px; border-radius:0.65rem; background:var(--surface-muted); display:flex; align-items:center; justify-content:center; font-size:1.45rem; flex-shrink:0;">${esc(rw.icon || '🎁')}</div>`
+                      }
+                      <div style="min-width:0;">
+                        <div style="font-weight:800; font-size:0.88rem; line-height:1.25;">${esc(rw.name)}</div>
+                        <div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap; margin-top:0.2rem;">
+                          <span style="font-size:0.76rem; color:#d97706; font-weight:800;">ใช้ ${rw.pointsCost} คะแนน</span>
+                          <span style="font-size:0.7rem; padding:0.1rem 0.45rem; border-radius:99px; font-weight:800; ${stockBadgeStyle}">
+                            ${inStock ? `คงเหลือ ${rem} ชิ้น` : 'ของหมด (0)'}
+                          </span>
+                        </div>
+                        ${rw.description ? `<div style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.15rem;">${esc(rw.description)}</div>` : ''}
+                      </div>
+                    </div>
+                    <button type="button" class="btn-touch ${ok ? 'btn-primary' : 'btn-outline'}"
+                            ${ok ? '' : 'disabled style="opacity:0.45; width:auto; min-height:40px; padding:0.35rem 0.75rem; font-size:0.78rem; flex-shrink:0;"'}
+                            style="width:auto; min-height:40px; padding:0.35rem 0.75rem; font-size:0.78rem; flex-shrink:0;"
+                            onclick="MobileEnterpriseAddons.redeemReward('${esc(rw.id)}')">
+                      ${btnLabel}
+                    </button>
                   </div>
-                  <button type="button" class="btn-touch ${ok ? 'btn-primary' : 'btn-outline'}"
-                          ${ok ? '' : 'disabled style="opacity:0.45; width:auto; min-height:40px; padding:0.35rem 0.75rem; font-size:0.8rem;"'}
-                          style="width:auto; min-height:40px; padding:0.35rem 0.75rem; font-size:0.8rem;"
-                          onclick="MobileEnterpriseAddons.redeemReward('${esc(rw.id)}')">
-                    ${ok ? 'แลกรางวัล' : `ขาด ${rw.pointsCost - sum.availableToRequest}`}
-                  </button>
-                </div>
-              `;
-            }).join('')}
+                `;
+              }).join('')}
           </div>
         </div>
 
@@ -651,6 +739,28 @@
       }
       invAll[plate] = { updatedAt: new Date().toISOString(), updatedBy: drv.driverName, tires: next };
       localStorage.setItem(TIRE_INV_KEY, JSON.stringify(invAll));
+
+      const pe = getPointsEngine();
+      const tirePts = pe.awardPoints({
+        eventType: 'TIRE_CHECK',
+        driverId: drv.driverId,
+        driverName: drv.driverName,
+        vehiclePlate: plate,
+        refId: `MOB_TIRE6_${plate}`
+      });
+      if (tirePts && tirePts.created && tirePts.entry) {
+        postEnterpriseToCloud({
+          action: 'POINTS_AWARD',
+          eventType: 'TIRE_CHECK',
+          idempotencyKey: tirePts.entry.idempotencyKey,
+          driverId: drv.driverId,
+          driverName: drv.driverName,
+          vehiclePlate: plate,
+          pointsDelta: tirePts.entry.pointsDelta,
+          refId: tirePts.entry.refId
+        });
+      }
+
       postEnterpriseToCloud({
         action: 'TIRE_INVENTORY_SAVE',
         vehiclePlate: drv.vehiclePlate || plate,
@@ -659,7 +769,11 @@
         tires: tiresPayload
       });
       closeTireModal();
-      if (window.Swal) Swal.fire({ icon: 'success', title: 'บันทึกยางครบ 6 เส้นสำเร็จ!', text: 'ซิงก์ข้อมูลเข้าตาราง Tire_Inventory เรียบร้อยแล้ว' });
+      refreshPointsBadge();
+      if (window.Swal) {
+        const ptsMsg = tirePts && tirePts.created && tirePts.entry ? ` (+${tirePts.entry.pointsDelta} แต้มสะสม)` : '';
+        Swal.fire({ icon: 'success', title: 'บันทึกยางครบ 6 เส้นสำเร็จ!', text: `ซิงก์ข้อมูลเข้าตาราง Tire_Inventory เรียบร้อยแล้ว${ptsMsg}` });
+      }
     },
     saveMobileTireSwap() {
       const drv = getActiveDriver();
@@ -784,17 +898,21 @@
       MobEntState.qaPhotos = {};
       closeQuarterlyModal();
       if (window.Swal) {
+        const gained = pts.entry ? pts.entry.pointsDelta : 10;
         Swal.fire({
           icon: 'success',
           title: 'ส่งผลตรวจอุปกรณ์ 3 เดือนสำเร็จ!',
-          text: pts.created ? `รับคะแนนสะสม +10 แต้ม (รวม ${pts.balance} แต้ม)` : `บันทึกผลเรียบร้อย (ไตรมาสนี้รับ +10 แต้มแล้ว)`
+          text: pts.created ? `รับคะแนนสะสม +${gained} แต้ม (รวม ${pts.balance} แต้ม)` : `บันทึกผลเรียบร้อย (รอบนี้รับคะแนนไปแล้ว)`
         });
       }
     }
   };
 
   document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(refreshPointsBadge, 600);
+    setTimeout(() => {
+      refreshPointsBadge();
+      syncMobileRewardsConfigFromGas().then(() => refreshPointsBadge());
+    }, 600);
     setInterval(refreshPointsBadge, 5000);
   });
 })();

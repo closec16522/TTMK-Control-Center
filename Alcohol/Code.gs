@@ -760,6 +760,15 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
+  if (action === "listRewardsConfig" || action === "getRewardsConfig") {
+    var rwCfg = getRewardsConfigFromSheet();
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      catalog: rwCfg.catalog,
+      rules: rwCfg.rules
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
     extV2Supported: true,
@@ -2208,6 +2217,21 @@ var OPERATIONAL_SHEETS_SCHEMA = {
       "Photo_Seatbelt_DLT_URL", "Photo_Logbook_DLT_URL", "Photo_Contractor_Manual_URL",
       "Photo_Extinguisher_URL", "Reverse_Cam_Exempt", "Photo_Reverse_Cam_URL", "Remarks"
     ]
+  },
+  Reward_Catalog: {
+    color: "#B45309",
+    headers: [
+      "Reward_ID", "Name", "Category", "Points_Cost", "Stock_Total",
+      "Stock_Remaining", "Image_URL", "Icon", "Description",
+      "Status", "Updated_By", "Updated_At"
+    ]
+  },
+  Point_Rules: {
+    color: "#047857",
+    headers: [
+      "Event_Type", "Label", "Points", "Frequency", "Max_Per_Day",
+      "Enabled", "Description", "Updated_By", "Updated_At"
+    ]
   }
 };
 
@@ -2369,13 +2393,43 @@ function seedDefaultRbacRows(vaultSs) {
   }
 }
 
+function seedDefaultRewardsAndRules(opSs) {
+  var nowIso = new Date().toISOString();
+  var catSheet = opSs.getSheetByName("Reward_Catalog");
+  if (catSheet && catSheet.getLastRow() <= 1) {
+    var defaultCatalog = [
+      ["RWD-CAFE-50", "คูปองเครื่องดื่ม Café Amazon 50 บาท", "เครื่องดื่ม", 15, 30, 30, "", "☕", "แลกรับคูปองเครื่องดื่มเย็น/ร้อน มูลค่า 50 บาท", "ACTIVE", "Taweesak.kom", nowIso],
+      ["RWD-FUEL-200", "บัตรเติมน้ำมัน / ชาร์จไฟ มูลค่า 200 บาท", "เดินทาง", 45, 20, 20, "", "⛽", "บัตรแทนเงินสดเติมน้ำมันหรือชาร์จไฟส่วนตัว", "ACTIVE", "Taweesak.kom", nowIso],
+      ["RWD-POLO-TTMK", "เสื้อโปโล TTMK Safety Champion Limited", "เครื่องแต่งกาย", 60, 15, 15, "", "👕", "เสื้อโปโลรุ่นพิเศษสำหรับพนักงานขับรถปลอดภัย", "ACTIVE", "Taweesak.kom", nowIso],
+      ["RWD-LOTUS-300", "บัตรของขวัญ Lotus / Big C มูลค่า 300 บาท", "ของใช้ครอบครัว", 80, 15, 15, "", "🛒", "บัตรของขวัญซื้อสินค้าอุปโภคบริโภคในครอบครัว", "ACTIVE", "Taweesak.kom", nowIso],
+      ["RWD-CASH-500", "โบนัสพิเศษพนักงานขับรถดีเด่น 500 บาท", "รางวัลเงินสด", 120, 10, 10, "", "🏆", "โอนเข้าบัญชีพร้อมรอบเบี้ยเลี้ยง", "ACTIVE", "Taweesak.kom", nowIso]
+    ];
+    defaultCatalog.forEach(function (row) { catSheet.appendRow(row); });
+  }
+
+  var ruleSheet = opSs.getSheetByName("Point_Rules");
+  if (ruleSheet && ruleSheet.getLastRow() <= 1) {
+    var defaultRules = [
+      ["ALCOHOL_CHECK", "ตรวจวัดแอลกอฮอล์ & ความดันผ่านเกณฑ์", 1, "DAILY", 1, true, "ให้คะแนนเมื่อเป่าแอลกอฮอล์ 0.00 mg% ผ่านพร้อมปฏิบัติงาน", "Taweesak.kom", nowIso],
+      ["TRUCK_INSPECT", "ตรวจเช็กสภาพรถ 6 ล้อ ก่อนออกงาน", 1, "DAILY", 1, true, "ให้คะแนนเมื่อส่งใบตรวจสภาพรถประจำวันครบทุกข้อ", "Taweesak.kom", nowIso],
+      ["TIRE_CHECK", "บันทึกข้อมูลยางครบ 6 เส้นพร้อมรูปสด", 2, "WEEKLY_PLATE", 1, true, "ให้คะแนนเมื่อตรวจความลึกดอกยาง/ลมยางครบ 6 ล้อ (สัปดาห์ละ 1 ครั้ง/คัน)", "Taweesak.kom", nowIso],
+      ["QUARTERLY_AUDIT", "ตรวจอุปกรณ์ความปลอดภัยติดรถ (รอบ 3 เดือน)", 10, "QUARTERLY_PLATE", 1, true, "ให้คะแนนเมื่อถ่ายรูปอุปกรณ์ติดรถครบ 10 หมวดตามรอบ 90 วัน", "Taweesak.kom", nowIso],
+      ["POLICY_ACK", "อ่านและเซ็นรับทราบประกาศ/คู่มือความปลอดภัย", 2, "ONCE_PER_REF", 5, true, "ให้คะแนน 1 ครั้งต่อฉบับเมื่อเซ็นรับทราบนโยบายใหม่", "Taweesak.kom", nowIso],
+      ["STREAK_7D_BONUS", "โบนัสส่งตรวจความพร้อมต่อเนื่องครบ 7 วัน", 5, "STREAK_MILESTONE", 1, true, "รับโบนัสอัตโนมัติเมื่อส่งผลตรวจต่อเนื่องครบทุก 7 วัน", "Taweesak.kom", nowIso],
+      ["STREAK_30D_BONUS", "โบนัสส่งตรวจความพร้อมต่อเนื่องครบ 30 วัน", 25, "STREAK_MILESTONE", 1, true, "รับโบนัสใหญ่เมื่อรักษาวินัยส่งผลตรวจต่อเนื่องครบ 30 วัน", "Taweesak.kom", nowIso]
+    ];
+    defaultRules.forEach(function (row) { ruleSheet.appendRow(row); });
+  }
+}
+
 function setupEnterprise7Sheets(operationalSs, customVaultSs) {
   var opSs = operationalSs || getAppSpreadsheet();
   var vaultSs = customVaultSs || getVaultSpreadsheet(opSs);
   applySchemaToSpreadsheet(opSs, OPERATIONAL_SHEETS_SCHEMA);
   applySchemaToSpreadsheet(vaultSs, PDPA_VAULT_SHEETS_SCHEMA);
   seedDefaultRbacRows(vaultSs);
-  return "Provisioned Operational + Private PDPA Vault + RBAC Sheets";
+  seedDefaultRewardsAndRules(opSs);
+  return "Provisioned Operational + Private PDPA Vault + RBAC + Rewards/Rules Sheets";
 }
 
 // ============================================================================
@@ -2974,13 +3028,14 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
       uploaded.reverseCam || "", payload.remarks || ""
     ]);
 
+    var qRulePts = getDynamicPointRuleDelta_(opSs, "QUARTERLY_AUDIT", 10);
     var ptsResult = appendBackendPointsLedger(vaultSs, {
       idempotencyKey: "QUARTER_" + quarterKey + "_" + qPlate.replace(/\s+/g, "_").toUpperCase(),
       driverId: payload.driverId || "DRIVER",
       driverName: payload.driverName || "",
       vehiclePlate: qPlate,
       entryType: "QUARTERLY_AUDIT",
-      pointsDelta: 10,
+      pointsDelta: qRulePts,
       refId: auditId,
       verifiedBy: "GAS_QUARTERLY_GATE"
     });
@@ -2989,23 +3044,42 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
       success: true,
       auditId: auditId,
       nextDueDate: dueIso,
-      pointsAwarded: ptsResult.created ? 10 : 0,
+      pointsAwarded: ptsResult.created ? qRulePts : 0,
       pointsDuplicateIgnored: ptsResult.duplicateIgnored
     };
   }
 
-  // 6. Vault Points Award (+1 Alcohol / +1 Truck)
+  // 6. Vault Points Award (Dynamic Point_Rules lookup)
   if (action === "POINTS_AWARD") {
-    var deltaMap = { ALCOHOL_CHECK: 1, TRUCK_INSPECT: 1, QUARTERLY_AUDIT: 10 };
-    var evType = String(payload.eventType || "");
-    if (!deltaMap[evType]) return { success: false, message: "Invalid eventType: " + evType };
+    var fallbackDeltaMap = {
+      ALCOHOL_CHECK: 1,
+      TRUCK_INSPECT: 1,
+      TIRE_CHECK: 2,
+      QUARTERLY_AUDIT: 10,
+      POLICY_ACK: 2,
+      STREAK_7D_BONUS: 5,
+      STREAK_30D_BONUS: 25
+    };
+    var evType = String(payload.eventType || "").toUpperCase();
+    if (!fallbackDeltaMap.hasOwnProperty(evType)) {
+      return { success: false, message: "Invalid eventType: " + evType };
+    }
+    var ruleDelta = getDynamicPointRuleDelta_(opSs, evType, fallbackDeltaMap[evType]);
+    if (ruleDelta <= 0) {
+      return {
+        success: true,
+        created: false,
+        disabled: true,
+        balance: getBackendDriverConfirmedBalance(vaultSs, payload.driverId)
+      };
+    }
     var resPts = appendBackendPointsLedger(vaultSs, {
       idempotencyKey: payload.idempotencyKey,
       driverId: payload.driverId,
       driverName: payload.driverName,
       vehiclePlate: payload.vehiclePlate,
       entryType: evType,
-      pointsDelta: deltaMap[evType],
+      pointsDelta: ruleDelta,
       refId: payload.refId || evType,
       verifiedBy: "GAS_IDEMPOTENCY_GATE"
     });
@@ -3013,21 +3087,173 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
       success: true,
       created: resPts.created,
       duplicateIgnored: resPts.duplicateIgnored,
+      pointsDelta: ruleDelta,
       balance: getBackendDriverConfirmedBalance(vaultSs, payload.driverId)
     };
   }
 
-  // 7. Reward Redemption Request (DRIVER+) & Approval (SUPERVISOR / ADMIN only with Signed Token!)
+  // 6.1 Admin Manual Bonus / Corrective Adjustment -> Points_Ledger (SUPERVISOR / ADMIN)
+  if (action === "POINTS_MANUAL_ADJUST") {
+    var adjAuth = verifySessionAndRole(token, ["SUPERVISOR", "ADMIN"], "APPROVE_REWARD", vaultSs);
+    if (!adjAuth.ok) return { success: false, status: adjAuth.status, message: adjAuth.error };
+    var adjDelta = Math.round(Number(payload.pointsDelta) || 0);
+    if (!adjDelta) return { success: false, message: "จำนวนแต้มต้องไม่เป็น 0" };
+    var adjReason = String(payload.reason || "").trim();
+    if (!adjReason) return { success: false, message: "กรุณาระบุเหตุผลในการปรับคะแนน" };
+    var adjType = adjDelta > 0 ? "ADMIN_BONUS" : "ADMIN_ADJUST";
+    var adjRes = appendBackendPointsLedger(vaultSs, {
+      idempotencyKey: payload.idempotencyKey || ("MANUAL_" + Date.now() + "_" + payload.driverId),
+      driverId: payload.driverId,
+      driverName: payload.driverName || "",
+      vehiclePlate: payload.vehiclePlate || "-",
+      entryType: adjType,
+      pointsDelta: adjDelta,
+      refId: adjReason,
+      verifiedBy: adjAuth.user.displayName
+    });
+    return {
+      success: true,
+      created: adjRes.created,
+      ledgerId: adjRes.ledgerId,
+      balance: getBackendDriverConfirmedBalance(vaultSs, payload.driverId)
+    };
+  }
+
+  // 6.2 Reward Catalog CRUD + Photo Upload + Stock Management (ADMIN only)
+  if (action === "REWARD_CATALOG_UPSERT") {
+    var catAuth = verifySessionAndRole(token, ["ADMIN"], null, vaultSs);
+    if (!catAuth.ok) return { success: false, status: catAuth.status, message: catAuth.error };
+    seedDefaultRewardsAndRules(opSs);
+    var catSheet = opSs.getSheetByName("Reward_Catalog");
+    var rw = payload.reward || payload || {};
+    var rwId = String(rw.id || rw.rewardId || ("RWD-" + Date.now())).trim().toUpperCase();
+    var rwName = String(rw.name || "").trim();
+    if (!rwName) return { success: false, message: "กรุณาระบุชื่อของรางวัล" };
+
+    var finalImgUrl = String(rw.imageUrl || "").trim();
+    if (rw.photoBase64 && String(rw.photoBase64).indexOf("data:image/") === 0) {
+      var driveUrl = saveEnterprisePhotoToDrive(rw.photoBase64, "TTMK_Reward_Photos", "REWARD_" + rwId, rootFolder);
+      finalImgUrl = toDirectDriveThumbUrl_(driveUrl) || driveUrl;
+    } else if (finalImgUrl && finalImgUrl.indexOf("data:image/") === 0) {
+      var driveUrl2 = saveEnterprisePhotoToDrive(finalImgUrl, "TTMK_Reward_Photos", "REWARD_" + rwId, rootFolder);
+      finalImgUrl = toDirectDriveThumbUrl_(driveUrl2) || driveUrl2;
+    } else if (finalImgUrl) {
+      finalImgUrl = toDirectDriveThumbUrl_(finalImgUrl) || finalImgUrl;
+    }
+
+    var remStock = Math.max(0, Math.round(Number(rw.stockRemaining !== undefined ? rw.stockRemaining : 10)));
+    var totStock = Math.max(remStock, Math.round(Number(rw.stockTotal !== undefined ? rw.stockTotal : remStock)));
+    var costPts = Math.max(1, Math.round(Number(rw.pointsCost) || 1));
+    var rwStatus = String(rw.status || "ACTIVE").toUpperCase() === "INACTIVE" ? "INACTIVE" : "ACTIVE";
+    var nowIsoRw = new Date().toISOString();
+
+    var catRows = catSheet.getDataRange().getValues();
+    var foundCatRow = -1;
+    for (var cr = 1; cr < catRows.length; cr++) {
+      if (String(catRows[cr][0]).trim().toUpperCase() === rwId) {
+        foundCatRow = cr + 1;
+        break;
+      }
+    }
+    var catValues = [
+      rwId, rwName, String(rw.category || "ของรางวัลทั่วไป"), costPts,
+      totStock, remStock, finalImgUrl, String(rw.icon || "🎁"),
+      String(rw.description || ""), rwStatus, catAuth.user.displayName, nowIsoRw
+    ];
+    if (foundCatRow > 1) catSheet.getRange(foundCatRow, 1, 1, catValues.length).setValues([catValues]);
+    else catSheet.appendRow(catValues);
+
+    return { success: true, rewardId: rwId, imageUrl: finalImgUrl, stockRemaining: remStock, stockTotal: totStock };
+  }
+
+  if (action === "REWARD_CATALOG_DELETE") {
+    var delAuth = verifySessionAndRole(token, ["ADMIN"], null, vaultSs);
+    if (!delAuth.ok) return { success: false, status: delAuth.status, message: delAuth.error };
+    var delId = String(payload.rewardId || "").trim().toUpperCase();
+    var cSheet = opSs.getSheetByName("Reward_Catalog");
+    if (cSheet && cSheet.getLastRow() > 1) {
+      var cRows = cSheet.getDataRange().getValues();
+      for (var dIdx = cRows.length - 1; dIdx >= 1; dIdx--) {
+        if (String(cRows[dIdx][0]).trim().toUpperCase() === delId) {
+          cSheet.deleteRow(dIdx + 1);
+          return { success: true, deletedId: delId };
+        }
+      }
+    }
+    return { success: false, message: "ไม่พบรหัสของรางวัลที่ต้องการลบ" };
+  }
+
+  // 6.3 Point Rules Bulk Save (ADMIN only)
+  if (action === "POINT_RULES_SAVE") {
+    var ruleAuth = verifySessionAndRole(token, ["ADMIN"], null, vaultSs);
+    if (!ruleAuth.ok) return { success: false, status: ruleAuth.status, message: ruleAuth.error };
+    seedDefaultRewardsAndRules(opSs);
+    var pRuleSheet = opSs.getSheetByName("Point_Rules");
+    var incomingRules = Array.isArray(payload.rules) ? payload.rules : [];
+    var existingRules = pRuleSheet.getDataRange().getValues();
+    var rowByEvent = {};
+    for (var er = 1; er < existingRules.length; er++) {
+      var ek = String(existingRules[er][0] || "").trim().toUpperCase();
+      if (ek) rowByEvent[ek] = er + 1;
+    }
+    var savedCount = 0;
+    var nowRuleIso = new Date().toISOString();
+    incomingRules.forEach(function (rl) {
+      var evKey = String(rl.eventType || "").trim().toUpperCase();
+      if (!evKey) return;
+      var rlRow = [
+        evKey,
+        String(rl.label || evKey),
+        Math.max(0, Math.round(Number(rl.points) || 0)),
+        String(rl.frequency || "DAILY").toUpperCase(),
+        Math.max(1, Math.round(Number(rl.maxPerDay) || 1)),
+        rl.enabled !== false && String(rl.enabled).toUpperCase() !== "FALSE",
+        String(rl.description || ""),
+        ruleAuth.user.displayName,
+        nowRuleIso
+      ];
+      if (rowByEvent[evKey]) pRuleSheet.getRange(rowByEvent[evKey], 1, 1, rlRow.length).setValues([rlRow]);
+      else pRuleSheet.appendRow(rlRow);
+      savedCount++;
+    });
+    return { success: true, updatedRules: savedCount };
+  }
+
+  // 7. Reward Redemption Request (DRIVER+) & Approval (SUPERVISOR / ADMIN only with Signed Token + Stock Check!)
   if (action === "REWARD_REQUEST") {
+    seedDefaultRewardsAndRules(opSs);
     var rdmSheet = vaultSs.getSheetByName("Reward_Redemptions");
-    var bal = getBackendDriverConfirmedBalance(vaultSs, payload.driverId);
+    var reqRewardId = String(payload.rewardId || "").trim().toUpperCase();
+    var catCheckSheet = opSs.getSheetByName("Reward_Catalog");
     var cost = Number(payload.pointsCost) || 0;
+    var rName = payload.rewardName || "";
+
+    if (catCheckSheet && catCheckSheet.getLastRow() > 1 && reqRewardId) {
+      var catData = catCheckSheet.getDataRange().getValues();
+      for (var ci = 1; ci < catData.length; ci++) {
+        if (String(catData[ci][0]).trim().toUpperCase() === reqRewardId) {
+          var stVal = String(catData[ci][9] || "ACTIVE").toUpperCase();
+          var remVal = Number(catData[ci][5]);
+          cost = Number(catData[ci][3]) || cost;
+          rName = String(catData[ci][1] || rName);
+          if (stVal === "INACTIVE") {
+            return { success: false, message: "ของรางวัลรายการนี้ปิดให้แลกชั่วคราว" };
+          }
+          if (!isNaN(remVal) && remVal <= 0) {
+            return { success: false, message: "ของรางวัล \"" + rName + "\" หมดสต็อกแล้ว (คงเหลือ 0 ชิ้น)" };
+          }
+          break;
+        }
+      }
+    }
+
+    var bal = getBackendDriverConfirmedBalance(vaultSs, payload.driverId);
     if (bal < cost) return { success: false, message: "คะแนนสะสมในระบบไม่เพียงพอ (" + bal + " < " + cost + ")" };
     var rdmId = payload.redemptionId || ("RDM-" + Date.now());
     rdmSheet.appendRow([
       rdmId, new Date().toISOString(), String(payload.driverId || "").toUpperCase(),
-      payload.driverName || "", payload.phone || "", payload.rewardId || "",
-      payload.rewardName || "", cost, "PENDING_APPROVAL", "", "", "", payload.remarks || ""
+      payload.driverName || "", payload.phone || "", reqRewardId,
+      rName, cost, "PENDING_APPROVAL", "", "", "", payload.remarks || ""
     ]);
     return { success: true, redemptionId: rdmId, status: "PENDING_APPROVAL" };
   }
@@ -3036,6 +3262,7 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
     var rdmAuth = verifySessionAndRole(token, ["SUPERVISOR", "ADMIN"], "APPROVE_REWARD", vaultSs);
     if (!rdmAuth.ok) return { success: false, status: rdmAuth.status, message: rdmAuth.error };
 
+    seedDefaultRewardsAndRules(opSs);
     var rSheet = vaultSs.getSheetByName("Reward_Redemptions");
     var allR = rSheet.getDataRange().getValues();
     var decision = String(payload.decision || "").toUpperCase();
@@ -3048,13 +3275,33 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
         }
         var drvId = String(allR[idx][2]);
         var drvName = String(allR[idx][3]);
+        var targetRwId = String(allR[idx][5] || "").trim().toUpperCase();
         var rCost = Number(allR[idx][7]) || 0;
         var ledgerRef = "";
+        var stockAfter = null;
 
         if (decision === "APPROVED") {
           if (getBackendDriverConfirmedBalance(vaultSs, drvId) < rCost) {
             return { success: false, message: "แต้มคงเหลือไม่พอสำหรับการอนุมัติ" };
           }
+          // Verify and decrement stock in Reward_Catalog ONLY on APPROVED
+          var rwSheet = opSs.getSheetByName("Reward_Catalog");
+          var matchedCatRow = -1;
+          var curStockVal = null;
+          if (rwSheet && rwSheet.getLastRow() > 1 && targetRwId) {
+            var rwRows = rwSheet.getDataRange().getValues();
+            for (var ri = 1; ri < rwRows.length; ri++) {
+              if (String(rwRows[ri][0]).trim().toUpperCase() === targetRwId) {
+                matchedCatRow = ri + 1;
+                curStockVal = Number(rwRows[ri][5]);
+                if (!isNaN(curStockVal) && curStockVal <= 0) {
+                  return { success: false, message: "ไม่สามารถอนุมัติได้เนื่องจากสต็อกของรางวัลหมด (0 ชิ้น)" };
+                }
+                break;
+              }
+            }
+          }
+
           var deductRes = appendBackendPointsLedger(vaultSs, {
             idempotencyKey: "REDEEM_APPROVED_" + payload.redemptionId,
             driverId: drvId,
@@ -3066,6 +3313,12 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
             verifiedBy: approver
           });
           ledgerRef = deductRes.ledgerId || "";
+
+          if (matchedCatRow > 1 && curStockVal !== null && !isNaN(curStockVal)) {
+            stockAfter = Math.max(0, curStockVal - 1);
+            rwSheet.getRange(matchedCatRow, 6).setValue(stockAfter);
+            rwSheet.getRange(matchedCatRow, 11, 1, 2).setValues([[approver, new Date().toISOString()]]);
+          }
         }
 
         rSheet.getRange(idx + 1, 9, 1, 5).setValues([[
@@ -3077,6 +3330,7 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
           status: decision,
           approvedBy: approver,
           ledgerRefId: ledgerRef,
+          stockRemainingAfter: stockAfter,
           balanceAfter: getBackendDriverConfirmedBalance(vaultSs, drvId)
         };
       }
@@ -3122,5 +3376,87 @@ function getBugLogsFromSheet(limit, customOpSs) {
   } catch (err) {
     Logger.log("getBugLogsFromSheet error: " + err.message);
     return [];
+  }
+}
+
+function getDynamicPointRuleDelta_(opSs, eventType, fallbackPoints) {
+  try {
+    var sheet = opSs.getSheetByName("Point_Rules");
+    if (!sheet || sheet.getLastRow() <= 1) return fallbackPoints;
+    var rows = sheet.getDataRange().getValues();
+    var target = String(eventType || "").trim().toUpperCase();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || "").trim().toUpperCase() === target) {
+        var enabled = rows[i][5] !== false && String(rows[i][5]).toUpperCase() !== "FALSE";
+        if (!enabled) return 0;
+        var pts = Number(rows[i][2]);
+        return isNaN(pts) ? fallbackPoints : Math.max(0, Math.round(pts));
+      }
+    }
+  } catch (e) {}
+  return fallbackPoints;
+}
+
+function getRewardsConfigFromSheet(customOpSs) {
+  try {
+    var ss = customOpSs || getAppSpreadsheet();
+    if (!ss.getSheetByName("Reward_Catalog") || !ss.getSheetByName("Point_Rules")) {
+      applySchemaToSpreadsheet(ss, {
+        Reward_Catalog: OPERATIONAL_SHEETS_SCHEMA.Reward_Catalog,
+        Point_Rules: OPERATIONAL_SHEETS_SCHEMA.Point_Rules
+      });
+    }
+    seedDefaultRewardsAndRules(ss);
+
+    var catalog = [];
+    var catSheet = ss.getSheetByName("Reward_Catalog");
+    if (catSheet && catSheet.getLastRow() > 1) {
+      var cRows = catSheet.getDataRange().getValues();
+      for (var i = 1; i < cRows.length; i++) {
+        var r = cRows[i];
+        if (!r[0] && !r[1]) continue;
+        var rawImg = String(r[6] || "").trim();
+        catalog.push({
+          id: String(r[0] || "").trim(),
+          name: String(r[1] || "").trim(),
+          category: String(r[2] || "ของรางวัลทั่วไป"),
+          pointsCost: Math.max(1, Number(r[3]) || 1),
+          stockTotal: Math.max(0, Number(r[4]) || 0),
+          stockRemaining: Math.max(0, Number(r[5]) || 0),
+          imageUrl: rawImg ? (toDirectDriveThumbUrl_(rawImg) || rawImg) : "",
+          icon: String(r[7] || "🎁"),
+          description: String(r[8] || ""),
+          status: String(r[9] || "ACTIVE").toUpperCase() === "INACTIVE" ? "INACTIVE" : "ACTIVE",
+          updatedBy: String(r[10] || ""),
+          updatedAt: r[11] instanceof Date ? r[11].toISOString() : String(r[11] || "")
+        });
+      }
+    }
+
+    var rules = [];
+    var ruleSheet = ss.getSheetByName("Point_Rules");
+    if (ruleSheet && ruleSheet.getLastRow() > 1) {
+      var rlRows = ruleSheet.getDataRange().getValues();
+      for (var j = 1; j < rlRows.length; j++) {
+        var rl = rlRows[j];
+        if (!rl[0]) continue;
+        rules.push({
+          eventType: String(rl[0] || "").trim().toUpperCase(),
+          label: String(rl[1] || rl[0]),
+          points: Math.max(0, Number(rl[2]) || 0),
+          frequency: String(rl[3] || "DAILY").toUpperCase(),
+          maxPerDay: Math.max(1, Number(rl[4]) || 1),
+          enabled: rl[5] !== false && String(rl[5]).toUpperCase() !== "FALSE",
+          description: String(rl[6] || ""),
+          updatedBy: String(rl[7] || ""),
+          updatedAt: rl[8] instanceof Date ? rl[8].toISOString() : String(rl[8] || "")
+        });
+      }
+    }
+
+    return { catalog: catalog, rules: rules };
+  } catch (err) {
+    Logger.log("getRewardsConfigFromSheet error: " + err.message);
+    return { catalog: [], rules: [] };
   }
 }

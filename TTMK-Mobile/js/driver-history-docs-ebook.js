@@ -1201,6 +1201,23 @@ const PolicyAndEbookHub = {
       });
     }
 
+    let policyPtsMsg = '';
+    if (window.TTMK_POINTS_ENGINE && MobileState && MobileState.driver) {
+      try {
+        const ptsRes = window.TTMK_POINTS_ENGINE.awardPoints({
+          eventType: 'POLICY_ACK',
+          driverId: MobileState.driver.driverId,
+          driverName: MobileState.driver.driverName,
+          vehiclePlate: MobileState.driver.vehiclePlate || '-',
+          refId: ackRecord.docId || this.activePolicyDocId || 'POLICY_DOC'
+        });
+        if (ptsRes && ptsRes.created && ptsRes.entry) {
+          policyPtsMsg = ` (+${ptsRes.entry.pointsDelta} แต้มสะสม)`;
+          if (window.MobileEnterpriseAddons) window.MobileEnterpriseAddons.refreshPointsBadge();
+        }
+      } catch (_) {}
+    }
+
     this.refreshHomeBadges();
     this.activePolicyDocId = '';
     this.renderPolicyModal();
@@ -1208,9 +1225,9 @@ const PolicyAndEbookHub = {
     Swal.fire({
       icon: 'success',
       title: 'บันทึกลงนามรับทราบสำเร็จ!',
-      text: this.includeAssistantSign
+      text: (this.includeAssistantSign
         ? `ส่งลายเซ็นรับทราบของ ${MobileState.driver.driverName} และ ผขถ. (${assistantName}) เข้าศูนย์ควบคุมแล้ว`
-        : 'ส่งสถานะการเซ็นรับทราบเข้าศูนย์ควบคุมเรียบร้อยแล้ว',
+        : 'ส่งสถานะการเซ็นรับทราบเข้าศูนย์ควบคุมเรียบร้อยแล้ว') + policyPtsMsg,
       timer: 2000,
       showConfirmButton: false
     });
