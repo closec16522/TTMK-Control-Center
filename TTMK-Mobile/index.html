@@ -21,7 +21,6 @@
   <!-- Bundled Offline-Ready Enterprise Libraries (Works 100% with Zero Internet) -->
   <script src="./vendor/sweetalert2.all.min.js"></script>
   <script src="./vendor/html2pdf.bundle.min.js"></script>
-  <script src="./vendor/peerjs.min.js"></script>
 
   <link rel="stylesheet" href="./css/app.css">
 </head>
@@ -288,53 +287,7 @@
         </section>
 
         <!-- ================================================================
-             TAB 2: แชทตรงศูนย์ควบคุม 1:1 & โทรฟรีผ่านเน็ต (CLEAN CHAT & VOIP)
-             ================================================================ -->
-        <section id="tab-view-chat" class="hidden">
-          <div class="ent-card" style="padding:0.7rem 0.9rem; margin-bottom:0.6rem;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-              <div style="font-weight:800; font-size:1rem;">
-                <i class="fa-solid fa-headset" style="color:var(--brand-primary);"></i> ศูนย์ควบคุมการเดินรถ TTMK
-              </div>
-              <button type="button" class="btn-touch btn-success" onclick="VoipEngine.startOutgoingCall()"
-                      style="width:auto; min-height:46px; padding:0.4rem 0.85rem; font-size:0.88rem; flex-shrink:0;">
-                <i class="fa-solid fa-phone-volume"></i> โทรฟรี (เน็ต)
-              </button>
-            </div>
-          </div>
-
-          <div class="chat-container">
-            <div id="chatMessagesBox" class="chat-messages-box"></div>
-
-            <!-- Quick Action Prompt Chips -->
-            <div class="quick-chip-scroll">
-              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('ตรวจรถและเป่าแอลกอฮอล์เสร็จแล้ว พร้อมออกเดินทางครับ')">✅ แจ้งพร้อมออกรถ</button>
-              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('ขอคำแนะนำขั้นตอนตรวจรถ F-CAM-032')">📋 ขั้นตอนตรวจรถ</button>
-              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('แจ้งเหตุรถขัดข้องฉุกเฉิน ขอคำแนะนำจุดจอด')">🚨 แจ้งเหตุรถเสีย</button>
-              <button type="button" class="quick-chip" onclick="sendDriverChatMessage('สอบถามเกณฑ์แอลกอฮอล์และความดันโลหิต')">🩺 เกณฑ์สุขภาพ</button>
-            </div>
-
-            <!-- Message Input & Photo Attachment Row -->
-            <div style="display:flex; gap:0.35rem; align-items:center; margin-top:0.25rem; flex-shrink:0;">
-              <button type="button" class="btn-touch btn-outline" style="width:48px; min-height:48px; padding:0; flex-shrink:0;"
-                      onclick="TruckWizard.openDedicatedLiveSnap('chatLivePhoto', 'ถ่ายภาพสดส่งศูนย์ควบคุม', 'environment')" title="ถ่ายภาพสด">
-                <i class="fa-solid fa-camera"></i>
-              </button>
-              <label class="btn-touch btn-outline" style="width:48px; min-height:48px; padding:0; flex-shrink:0; margin:0;" title="แนบรูปจากเครื่อง">
-                <i class="fa-solid fa-image"></i>
-                <input type="file" accept="image/*" class="hidden" onchange="handleChatGalleryUpload(this)">
-              </label>
-              <input type="text" id="chatTextInput" class="ent-input" style="min-height:48px; flex:1 1 auto; min-width:0;" placeholder="พิมพ์ข้อความถึงศูนย์ควบคุม..."
-                     onkeydown="if(event.key==='Enter'){event.preventDefault(); sendDriverChatMessage();}">
-              <button type="button" class="btn-touch btn-primary" style="width:52px; min-height:48px; padding:0; flex-shrink:0;" onclick="sendDriverChatMessage()" aria-label="ส่งข้อความ">
-                <i class="fa-solid fa-paper-plane"></i>
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- ================================================================
-             TAB 3: ประวัติรายงานส่วนตัว, ปฏิทินตรวจเช็ก, กราฟความถี่ & ส่งออก PDF
+             TAB 2: ประวัติรายงานส่วนตัว, ปฏิทินตรวจเช็ก, กราฟความถี่ & ส่งออก PDF
              ================================================================ -->
         <section id="tab-view-reports" class="hidden">
           <div class="ent-card" style="padding:0.8rem;">
@@ -507,24 +460,20 @@
       </div>
 
       <!-- ==================================================================
-           PERSISTENT 4-TAB BOTTOM NAVIGATION BAR (Min Height 60px)
+           PERSISTENT 3-TAB BOTTOM NAVIGATION BAR (Min Height 60px)
            ================================================================== -->
       <nav class="bottom-nav-bar" aria-label="เมนูหลักด้านล่าง">
         <button type="button" id="bnav-home" class="bottom-nav-btn active" onclick="trySwitchPermittedTab('home')">
           <i class="fa-solid fa-house"></i>
           <span>1. หน้าหลัก</span>
         </button>
-        <button type="button" id="bnav-chat" class="bottom-nav-btn" onclick="trySwitchPermittedTab('chat')">
-          <i class="fa-solid fa-comments"></i>
-          <span>2. แชท/โทรศูนย์</span>
-        </button>
         <button type="button" id="bnav-reports" class="bottom-nav-btn" onclick="trySwitchPermittedTab('reports')">
           <i class="fa-solid fa-file-pdf"></i>
-          <span>3. รายงาน/PDF</span>
+          <span>2. รายงาน/PDF</span>
         </button>
         <button type="button" id="bnav-profile" class="bottom-nav-btn" onclick="trySwitchPermittedTab('profile')">
           <i class="fa-solid fa-id-card"></i>
-          <span>4. ข้อมูลฉัน</span>
+          <span>3. ข้อมูลฉัน</span>
         </button>
       </nav>
     </main>
@@ -569,7 +518,7 @@
       <!-- STEP 1: 1:1 Face Verification -->
       <div id="alcStepPanel1" class="ent-card">
         <div style="display:flex; align-items:center; gap:0.75rem; margin-bottom:0.75rem;">
-          <img id="alcMasterFaceImg" src="" alt="Master Face" style="width:3.4rem; height:3.4rem; border-radius:0.75rem; object-fit:cover; border:2px solid var(--border-focus);">
+          <img id="alcMasterFaceImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Master Face" style="width:3.4rem; height:3.4rem; border-radius:0.75rem; object-fit:cover; border:2px solid var(--border-focus);">
           <div style="font-size:0.86rem;">
             <strong>ขั้นตอนที่ 1: ยืนยันใบหน้าสด 1:1</strong>
             <div style="color:var(--text-secondary);">จัดใบหน้าให้อยู่ในกรอบวงรี ไม่สวมหมวกหรือแว่นดำ</div>
@@ -1003,7 +952,7 @@
         <div class="ent-accordion-body">
           <div id="repPdfAuditBadge" class="badge-pill badge-pass hidden" style="margin-bottom:0.55rem; width:100%; justify-content:center;"></div>
           <div style="border:2px solid var(--border-strong); border-radius:0.65rem; overflow:hidden; background:#cbd5e1; padding:0.35rem;">
-            <img id="repPdfPreviewImg" src="" alt="ตัวอย่างหน้าเอกสาร A4" class="hidden" style="width:100%; height:auto; display:block; border-radius:0.35rem; box-shadow:0 4px 12px rgba(0,0,0,0.18);">
+            <img id="repPdfPreviewImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="ตัวอย่างหน้าเอกสาร A4" class="hidden" style="width:100%; height:auto; display:block; border-radius:0.35rem; box-shadow:0 4px 12px rgba(0,0,0,0.18);">
           </div>
           <div id="repDriveLinksBox" style="display:grid; gap:0.45rem; margin-top:0.55rem;"></div>
         </div>
@@ -1019,48 +968,6 @@
         </button>
       </div>
     </div>
-  </div>
-
-  <!-- ======================================================================
-       VOIP AUDIO CALL OVERLAY (WebRTC PeerJS Free Internet Call)
-       ====================================================================== -->
-  <div id="modal-voip-call" class="voip-call-overlay">
-    <div style="text-align:center;">
-      <div style="font-size:0.85rem; color:#38bdf8; font-weight:700; letter-spacing:0.04em;">TTMK ENTERPRISE WEBRTC VOIP</div>
-      <h2 style="margin:0.4rem 0 0.2rem 0; font-size:1.45rem;">ศูนย์ควบคุมการเดินรถ TTMK</h2>
-      <div id="voipCallStateLabel" style="font-size:0.95rem; color:#cbd5e1;">กำลังเชื่อมต่อสัญญาณเสียง...</div>
-    </div>
-
-    <div style="display:flex; flex-direction:column; align-items:center; gap:1.2rem;">
-      <div class="voip-pulse-ring">
-        <i class="fa-solid fa-headset"></i>
-      </div>
-      <div id="voipTimerLabel" style="font-size:2.1rem; font-weight:800; font-family:monospace;">00:00</div>
-    </div>
-
-    <div style="width:100%;">
-      <div style="display:flex; justify-content:center; gap:1.8rem; margin-bottom:1.8rem;">
-        <div style="text-align:center;">
-          <button type="button" id="btnVoipMute" class="voip-btn-circle" onclick="VoipEngine.toggleMute()">
-            <i class="fa-solid fa-microphone-slash"></i>
-          </button>
-          <div style="font-size:0.8rem; margin-top:0.35rem;">ปิดไมค์</div>
-        </div>
-        <div style="text-align:center;">
-          <button type="button" id="btnVoipSpeaker" class="voip-btn-circle active-toggle" onclick="VoipEngine.toggleSpeaker()">
-            <i class="fa-solid fa-volume-high"></i>
-          </button>
-          <div style="font-size:0.8rem; margin-top:0.35rem;">ลำโพง</div>
-        </div>
-      </div>
-
-      <div style="display:flex; justify-content:center;">
-        <button type="button" class="voip-btn-hangup" onclick="VoipEngine.hangupCall(true)" title="วางสาย">
-          <i class="fa-solid fa-phone-slash"></i>
-        </button>
-      </div>
-    </div>
-    <audio id="voipRemoteAudio" autoplay></audio>
   </div>
 
   <!-- ======================================================================

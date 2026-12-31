@@ -122,6 +122,39 @@
     const PR_AUDIT_KEY = 'TTMK_PR_AUDIT_LOG_V1';
     const DEFAULT_GAS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
     const DEFAULT_SHEET_ID = '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y';
+    // Cutoff timestamp when [RESOURCE_LOAD_ERROR #1 & #2] root causes were fixed
+    const RESOURCE_FIX_CUTOFF_ISO = '2026-12-27T14:35:00.000Z';
+
+    function isBugResolved(entry) {
+      if (!entry) return true;
+      return /^QA_/.test(String(entry.type || '')) || /^RESOLVED/i.test(String(entry.resolutionStatus || ''));
+    }
+
+    function isHistoricalFixedResourceBug(entry) {
+      if (!entry || String(entry.type || '') !== 'RESOURCE_LOAD_ERROR') return false;
+      const ts = String(entry.timestamp || '');
+      if (ts && ts > RESOURCE_FIX_CUTOFF_ISO) return false;
+      const combined = `${entry.message || ''} ${entry.source || ''}`;
+      const isDriveViewHtmlInImg = /\/file\/d\/[^/\s]+\/view/i.test(combined);
+      const isEmptyImgSrcSelfPage =
+        /โหลดไฟล์ IMG ไม่สำเร็จ:\s*https?:\/\/[^\s]*(\/|\.html?([?#][^\s]*)?)$/i.test(String(entry.message || '').trim()) ||
+        /^https?:\/\/[^\s]*(\/|\.html?([?#][^\s]*)?)$/i.test(String(entry.source || '').trim());
+      return isDriveViewHtmlInImg || isEmptyImgSrcSelfPage;
+    }
+
+    function reconcileFixedHistoricalErrors(list) {
+      if (!Array.isArray(list)) return { list: [], changed: false };
+      let changed = false;
+      const out = list.map((item) => {
+        if (!item) return item;
+        if (!isBugResolved(item) && isHistoricalFixedResourceBug(item)) {
+          changed = true;
+          return Object.assign({}, item, { resolutionStatus: 'RESOLVED_V2.5.3' });
+        }
+        return item;
+      });
+      return { list: out, changed };
+    }
 
     const recentDedupMap = {};
     let autoPullTimer = null;
@@ -184,7 +217,11 @@
     }
 
     async function flushErrors(forceEndpoint) {
-      const queue = loadQueue(STORAGE_KEY);
+      const rawQueue = loadQueue(STORAGE_KEY);
+      const queue = rawQueue.filter((item) => !isHistoricalFixedResourceBug(item));
+      if (queue.length !== rawQueue.length) {
+        saveQueue(STORAGE_KEY, queue, 250);
+      }
       const endpoint = forceEndpoint || resolveEndpoint();
       const online = root && root.navigator ? root.navigator.onLine !== false : true;
       if (!queue.length || !endpoint || !online || typeof fetch !== 'function') {
@@ -305,7 +342,7 @@
         const topBtn = root.document.getElementById('topBugAlertBtn');
         const topCnt = root.document.getElementById('topBugCountLabel');
         if (topCnt) {
-          const liveErrs = loadQueue(HISTORY_KEY).filter((x) => x && !/^QA_/.test(String(x.type || '')) && x.resolutionStatus !== 'RESOLVED_V2.5.2');
+          const liveErrs = getErrorHistory().filter((x) => x && !isBugResolved(x));
           topCnt.textContent = String(liveErrs.length);
           topCnt.className = 'px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono font-extrabold animate-pulse';
         }
@@ -449,7 +486,7 @@
         const id = String(raw.id || raw.Error_ID || '').trim();
         if (!id || existingIds.has(id)) return;
         existingIds.add(id);
-        history.push({
+        const entryObj = {
           id,
           timestamp: raw.timestamp || raw.Timestamp_ISO || new Date().toISOString(),
           type: String(raw.type || raw.Error_Type || 'REMOTE_ERROR'),
@@ -460,12 +497,17 @@
           userAgent: sanitizePdpaString(raw.userAgent || raw.User_Agent || ''),
           resolutionStatus: raw.resolutionStatus || raw.Resolution_Status || 'OPEN',
           sourceOrigin: 'CLOUD_BUG_LOGS'
-        });
+        };
+        if (!isBugResolved(entryObj) && isHistoricalFixedResourceBug(entryObj)) {
+          entryObj.resolutionStatus = 'RESOLVED_V2.5.3';
+        }
+        history.push(entryObj);
         added++;
       });
 
-      history.sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
-      saveQueue(HISTORY_KEY, history, 350);
+      const reconciled = reconcileFixedHistoricalErrors(history);
+      reconciled.list.sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
+      saveQueue(HISTORY_KEY, reconciled.list, 350);
 
       const pulledAt = new Date().toISOString();
       storage.setItem(LAST_PULL_KEY, pulledAt);
@@ -607,6 +649,12 @@
         if (target && target !== root && target.tagName) {
           const tag = String(target.tagName).toUpperCase();
           const resUrl = target.currentSrc || target.src || target.href || '';
+          if (tag === 'IMG' && /drive\.google\.com\/thumbnail|googleusercontent\.com\/d\//i.test(resUrl)) {
+            const ds = target.dataset || {};
+            if (ds.globalProxyTried !== '1' && ds.mobProxyTried !== '1' && ds.proxyTried !== '1') {
+              return;
+            }
+          }
           if ((tag === 'IMG' || tag === 'SCRIPT' || tag === 'LINK') && resUrl && !/^data:/i.test(resUrl)) {
             recordError('RESOURCE_LOAD_ERROR', {
               message: `โหลดไฟล์ ${tag} ไม่สำเร็จ: ${resUrl}`,
@@ -868,7 +916,12 @@
     }
 
     function getErrorHistory() {
-      return loadQueue(HISTORY_KEY);
+      const raw = loadQueue(HISTORY_KEY);
+      const reconciled = reconcileFixedHistoricalErrors(raw);
+      if (reconciled.changed) {
+        saveQueue(HISTORY_KEY, reconciled.list, 350);
+      }
+      return reconciled.list;
     }
 
     function getPendingErrors() {
@@ -911,6 +964,7 @@
       canDeployRelease,
       ensureDefaultSeedPRs,
       loadQueue,
+      isBugResolved,
       getErrorHistory,
       getPendingErrors,
       getPrList,

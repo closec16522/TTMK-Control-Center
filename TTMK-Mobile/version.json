@@ -1,7 +1,7 @@
 {
     "version":  "2.5.2",
     "mandatory":  false,
-    "publishedAt":  "27/12/2026 15:21",
+    "publishedAt":  "29/12/2026 21:20",
     "apkUrl":  "https://closec16522.github.io/TTMK-Control-Center/TTMK-Mobile/TTMK-Mobile-Driver.apk",
     "notes":  "v2.5.2 Unified QA \u0026 Cross-Browser Release: รองรับ iPhone Safari \u0026 ทุกเบราว์เซอร์เต็มรูปแบบ, แก้ช่องแชท/ปุ่มหาย, ปุ่มย้อนกลับและกล้อง Android SDK 35, ซิงก์ยอดกองรถ ERP/ESG 100%, ซ่อนรหัส PIN/PDPA และดึง Bug_Logs จาก Cloud อัตโนมัติ"
 }

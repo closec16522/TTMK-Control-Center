@@ -866,7 +866,7 @@ window.clearPhoto = function(targetType) {
   const prevImg = document.getElementById("preview" + capitalize(targetType));
   const ph = document.getElementById("placeholder" + capitalize(targetType));
   if (prevImg) {
-    prevImg.src = "";
+    prevImg.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
     prevImg.classList.add("hidden");
   }
   if (ph) ph.classList.remove("hidden");

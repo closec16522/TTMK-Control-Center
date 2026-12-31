@@ -1580,16 +1580,24 @@ async function captureFaceSnapshot() {
 /**
  * แปลงลิงก์ Google Drive ให้เป็น Direct Image URL ที่เบราว์เซอร์และ Face-API โหลดได้ 100%
  */
+const EMPTY_IMG_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 function toDirectDriveImageUrl(url) {
   if (!url || typeof url !== "string") return "";
-  if (url.startsWith("data:image/")) return url;
+  const s = url.trim();
+  if (!s || s === "-" || s === EMPTY_IMG_PIXEL) return "";
+  if (s.startsWith("data:image/") || s.startsWith("blob:")) return s;
+  if (s.startsWith("./assets/alcohol_evidence/")) return "../" + s.slice(2);
 
-  // ตรวจจับ Google Drive file ID จาก URL รูปแบบต่างๆ
-  const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || url.match(/id=([a-zA-Z0-9_-]+)/);
+  // ตรวจจับ Google Drive file ID จาก URL รูปแบบต่างๆ (/file/d/<ID>/view, ?id=<ID>, googleusercontent)
+  const match = s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+                s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+                s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
   if (match && match[1]) {
-    return `https://lh3.googleusercontent.com/d/${match[1]}`;
+    const fid = match[1].split("=")[0];
+    return `https://drive.google.com/thumbnail?id=${fid}&sz=w600`;
   }
-  return url;
+  return s;
 }
 window.toDirectDriveImageUrl = toDirectDriveImageUrl;
 
@@ -1759,7 +1767,7 @@ function resetFaceCameraUI() {
   }
   if (imgEl) {
     imgEl.classList.add("hidden");
-    imgEl.src = "";
+    imgEl.src = EMPTY_IMG_PIXEL;
   }
   if (promptEl) promptEl.classList.remove("hidden");
   if (scanLine) scanLine.classList.add("hidden");
@@ -1868,7 +1876,7 @@ function resetMeterCameraUI() {
   }
   if (imgEl) {
     imgEl.classList.add("hidden");
-    imgEl.src = "";
+    imgEl.src = EMPTY_IMG_PIXEL;
   }
   if (promptEl) promptEl.classList.remove("hidden");
   if (scanLine) scanLine.classList.add("hidden");
@@ -2459,7 +2467,7 @@ function resetBPCameraUI() {
 
   if (videoEl) videoEl.classList.remove("hidden");
   if (imgEl) {
-    imgEl.src = "";
+    imgEl.src = EMPTY_IMG_PIXEL;
     imgEl.classList.add("hidden");
   }
   if (scanLine) scanLine.classList.add("hidden");
@@ -2480,13 +2488,13 @@ function resetBPCameraUI() {
 function prepareSummaryStep() {
   try {
     const faceImg = document.getElementById("summaryFaceImg");
-    if (faceImg) faceImg.src = appState.facePhotoBase64 || "";
+    if (faceImg) faceImg.src = appState.facePhotoBase64 || EMPTY_IMG_PIXEL;
 
     const meterImg = document.getElementById("summaryMeterImg");
-    if (meterImg) meterImg.src = appState.meterPhotoBase64 || "";
+    if (meterImg) meterImg.src = appState.meterPhotoBase64 || EMPTY_IMG_PIXEL;
 
     const bpImg = document.getElementById("summaryBPImg");
-    if (bpImg) bpImg.src = (appState.bp && appState.bp.photoBase64) ? appState.bp.photoBase64 : "";
+    if (bpImg) bpImg.src = (appState.bp && appState.bp.photoBase64) ? appState.bp.photoBase64 : EMPTY_IMG_PIXEL;
 
     const driver = appState.driver || {};
     const nameEl = document.getElementById("summaryDriverName");

@@ -31,12 +31,18 @@ function saveGasWebAppUrl(url) {
 
 function toDirectDriveImageUrl(url) {
   if (!url) return "";
-  if (url.includes("lh3.googleusercontent.com")) return url;
-  const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || url.match(/id=([a-zA-Z0-9_-]+)/);
+  const s = String(url).trim();
+  if (!s || s === "-") return "";
+  if (s.startsWith("data:image/") || s.startsWith("blob:")) return s;
+  if (s.startsWith("./assets/alcohol_evidence/")) return "../" + s.slice(2);
+  const match = s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+                s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+                s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
   if (match && match[1]) {
-    return `https://lh3.googleusercontent.com/d/${match[1]}`;
+    const fid = match[1].split("=")[0];
+    return `https://drive.google.com/thumbnail?id=${fid}&sz=w600`;
   }
-  return url;
+  return s;
 }
 
 const regState = {

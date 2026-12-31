@@ -357,10 +357,6 @@ function tryOpenPermittedModule(modKey) {
 
 function trySwitchPermittedTab(tabName) {
   const perms = getDriverModulePermissions();
-  if (tabName === 'chat' && !perms.chatVoip) {
-    Swal.fire({ icon: 'warning', title: '🔒 ปิดสิทธิ์ห้องแชท & VoIP', text: 'ศูนย์ควบคุม ERP ปิดสิทธิ์การใช้งานแชทและโทรผ่านเน็ตสำหรับบัญชีนี้' });
-    return;
-  }
   if (tabName === 'reports' && !perms.reportsPdf) {
     Swal.fire({ icon: 'warning', title: '🔒 ปิดสิทธิ์เมนูรายงาน PDF', text: 'ศูนย์ควบคุม ERP ปิดสิทธิ์การเข้าถึงประวัติรายงานและส่งออก PDF สำหรับบัญชีนี้' });
     return;
@@ -369,6 +365,9 @@ function trySwitchPermittedTab(tabName) {
 }
 
 async function activateDriverSession(driverObj) {
+  if (driverObj && driverObj.masterFaceUrl && typeof toDirectDriveImage === 'function') {
+    driverObj.masterFaceUrl = toDirectDriveImage(driverObj.masterFaceUrl);
+  }
   if (driverObj && driverObj.phone) {
     const normPh = normalizeThaiPhone(driverObj.phone);
     if (normPh.startsWith('0')) driverObj.phone = normPh;
@@ -403,8 +402,6 @@ async function activateDriverSession(driverObj) {
     AppVersionUpdater.sendDeviceHeartbeat();
     AppVersionUpdater.checkAndPromptUpdate(false);
   }
-  await loadAndRenderChat();
-  VoipEngine.initPeerForDriver(driverObj.driverId);
   await flushOfflineQueue(false);
 }
 
@@ -430,8 +427,9 @@ async function logoutDriverSession() {
    3. BOTTOM NAVIGATION & PROFILE SELF-EDITOR / PERSISTENT MASTER SIGNATURE
    ========================================================================== */
 function switchBottomTab(tabName) {
+  if (tabName === 'chat') tabName = 'home';
   MobileState.activeTab = tabName;
-  ['home', 'chat', 'reports', 'profile'].forEach((t) => {
+  ['home', 'reports', 'profile'].forEach((t) => {
     const sec = document.getElementById(`tab-view-${t}`);
     const nav = document.getElementById(`bnav-${t}`);
     if (sec) sec.classList.toggle('hidden', t !== tabName);
@@ -449,10 +447,6 @@ function switchBottomTab(tabName) {
   if (tabName === 'reports' && typeof DriverHistoryAnalytics !== 'undefined') {
     DriverHistoryAnalytics.renderActiveView();
   }
-  if (tabName === 'chat') {
-    const box = document.getElementById('chatMessagesBox');
-    if (box) box.scrollTop = box.scrollHeight;
-  }
   const scrollContainer = document.querySelector('.main-scroll-area');
   if (scrollContainer) scrollContainer.scrollTop = 0;
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -462,7 +456,8 @@ function renderDriverHeaderAndProfile() {
   const drv = MobileState.driver;
   if (!drv) return;
 
-  const avatar = drv.masterFaceUrl || createAvatarSvgDataUri(drv.driverId);
+  const rawAvatar = typeof toDirectDriveImage === 'function' ? toDirectDriveImage(drv.masterFaceUrl || '') : (drv.masterFaceUrl || '');
+  const avatar = rawAvatar || createAvatarSvgDataUri(drv.driverId);
   const fallbackAvatar = createAvatarSvgDataUri(drv.driverId);
   const homeAv = document.getElementById('homeDriverAvatar');
   if (homeAv) {
@@ -824,7 +819,6 @@ if (typeof window !== 'undefined') {
   if (typeof MaintWizard !== 'undefined') window.MaintWizard = MaintWizard;
   if (typeof OfficialReportEngine !== 'undefined') window.OfficialReportEngine = OfficialReportEngine;
   if (typeof ESignPad !== 'undefined') window.ESignPad = ESignPad;
-  if (typeof VoipEngine !== 'undefined') window.VoipEngine = VoipEngine;
   if (typeof DriverHistoryAnalytics !== 'undefined') window.DriverHistoryAnalytics = DriverHistoryAnalytics;
   if (typeof PolicyAndEbookHub !== 'undefined') window.PolicyAndEbookHub = PolicyAndEbookHub;
   if (typeof AppVersionUpdater !== 'undefined') window.AppVersionUpdater = AppVersionUpdater;

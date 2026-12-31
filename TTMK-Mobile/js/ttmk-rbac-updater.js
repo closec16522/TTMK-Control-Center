@@ -46,7 +46,7 @@
       'maintenance', 'maintenance-logs', 'tire', 'tire-lifecycle', 'quarterly', 'quarterly-audit',
       'rewards', 'driver-rewards', 'reports', 'billing', 'import-billing', 'fleet', 'esg',
       'route-planning', 'dispatch', 'thai-calendar', 'driver', 'mobile-simulator',
-      'admin-chat', 'admin-docs', 'pr-telemetry'
+      'admin-docs', 'pr-telemetry'
     ],
     ADMIN: ['*']
   };
@@ -91,7 +91,6 @@
     'thai-calendar': 'thai-calendar',
     'driver': 'driver',
     'mobile-simulator': 'mobile-simulator',
-    'admin-chat': 'admin-chat',
     'admin-docs': 'admin-docs',
     'driver-rewards': 'rewards',
     'pr-telemetry': 'pr_gate',

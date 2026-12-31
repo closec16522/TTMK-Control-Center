@@ -189,7 +189,7 @@ const AlcWizard = {
       const iEl = document.getElementById(imgId);
       if (vEl) vEl.classList.remove('hidden');
       if (iEl) {
-        iEl.src = '';
+        iEl.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
         iEl.classList.add('hidden');
       }
     });
@@ -919,10 +919,6 @@ const TruckWizard = {
       if (MobileState.driver) {
         MobileState.driver.masterFaceUrl = snap.dataUrl;
         if (typeof renderDriverHeaderAndProfile === 'function') renderDriverHeaderAndProfile();
-      }
-    } else if (targetKey === 'chatLivePhoto') {
-      if (typeof sendChatPhotoBase64 === 'function') {
-        sendChatPhotoBase64(snap.dataUrl, snap.sizeKB);
       }
     } else if (typeof this.activeCaptureTarget.onCapture === 'function') {
       this.activeCaptureTarget.onCapture(snap.dataUrl, snap.sizeKB);

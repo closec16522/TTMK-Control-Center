@@ -845,7 +845,8 @@ function findDriverByEmail(email) {
           vehiclePlate: data[i][plateCol] || "",
           department: data[i][deptCol] || "",
           status: data[i][statusCol] || "ACTIVE",
-          masterFaceUrl: data[i][masterCol] || "",
+          driveViewUrl: data[i][masterCol] || "",
+          masterFaceUrl: toDirectDriveThumbUrl_(data[i][masterCol] || ""),
           faceDescriptor: data[i][descCol] || "",
           registeredDate: data[i][dateCol] || "",
           appPin: pinCol < data[i].length ? (data[i][pinCol] || "") : "",
@@ -858,6 +859,19 @@ function findDriverByEmail(email) {
     Logger.log("Error finding driver: " + err.message);
     return null;
   }
+}
+
+function toDirectDriveThumbUrl_(rawUrl) {
+  var s = String(rawUrl || "").trim();
+  if (!s) return "";
+  var m = s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+          s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+          s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) {
+    var fid = m[1].split("=")[0];
+    return "https://drive.google.com/thumbnail?id=" + fid + "&sz=w600";
+  }
+  return s;
 }
 
 function getAllDrivers() {
@@ -886,7 +900,8 @@ function getAllDrivers() {
         vehiclePlate: data[i][(colMap["Vehicle_Plate"] || 5) - 1],
         department: data[i][(colMap["Department"] || 6) - 1],
         hasMasterFace: colMap["Master_Face_URL"] ? !!data[i][colMap["Master_Face_URL"] - 1] : false,
-        masterFaceUrl: colMap["Master_Face_URL"] ? data[i][colMap["Master_Face_URL"] - 1] : "",
+        driveViewUrl: colMap["Master_Face_URL"] ? data[i][colMap["Master_Face_URL"] - 1] : "",
+        masterFaceUrl: colMap["Master_Face_URL"] ? toDirectDriveThumbUrl_(data[i][colMap["Master_Face_URL"] - 1]) : "",
         status: st || "ACTIVE",
         appPin: colMap["App_PIN"] ? data[i][colMap["App_PIN"] - 1] : "",
         appPermissionsJson: colMap["App_Permissions_JSON"] ? data[i][colMap["App_Permissions_JSON"] - 1] : ""
@@ -2757,7 +2772,8 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
         vehiclePlate: String(dr[4] || ""),
         department: String(dr[5] || ""),
         status: String(dr[6] || "ACTIVE"),
-        masterFaceUrl: includeFullPii ? String(dr[7] || "") : "",
+        driveViewUrl: includeFullPii ? String(dr[7] || "") : "",
+        masterFaceUrl: includeFullPii ? toDirectDriveThumbUrl_(dr[7] || "") : "",
         // Face_Descriptor_JSON is NEVER exposed in bulk list queries (PDPA Biometric protection)
         hasBiometricTemplate: Boolean(dr[8]),
         appPermissionsJson: String(dr[11] || "")

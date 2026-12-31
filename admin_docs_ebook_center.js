@@ -285,9 +285,9 @@
     // Upload to Google Sheets + Google Drive via GAS ONLY if deployed GAS supports extV2 (prevents fallback into Alcohol_Logs)
     try {
       if (window.__ttmkGasExtV2Ok === undefined) {
-        const pr = await fetch(`${GAS_URL}?action=listChat&driverId=CAP_PROBE`);
+        const pr = await fetch(`${GAS_URL}?action=listCompanyDocs`);
         const pj = pr.ok ? await pr.json() : null;
-        window.__ttmkGasExtV2Ok = Boolean(pj && Array.isArray(pj.messages));
+        window.__ttmkGasExtV2Ok = Boolean(pj && (pj.extV2Supported || Array.isArray(pj.docs)));
       }
       if (window.__ttmkGasExtV2Ok) {
         const resp = await fetch(GAS_URL, {
@@ -502,10 +502,9 @@
                                    class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
                              <i class="fa-solid fa-signature"></i> ดูรูปลายเซ็น
                            </button>`
-                        : `<button type="button" onclick="if(window.openAdminChatForDriver){ openAdminChatForDriver('${esc(d.driverId)}'); setTimeout(()=>sendAdminQuickPreset('📋 รบกวนเปิดเมนู 4 (เอกสารนโยบาย & เซ็นรับทราบ) ในแอป TTMK Mobile เพื่ออ่านและลงชื่อรับทราบเรื่อง: ${esc(selectedDoc.title)} ด้วยครับ'),250); }"
-                                   class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px]">
-                             <i class="fa-solid fa-paper-plane"></i> ทักแชทตามงาน
-                           </button>`}
+                        : `<span class="px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold text-[11px] inline-flex items-center gap-1">
+                             <i class="fa-regular fa-clock"></i> รอเซ็นรับทราบ
+                           </span>`}
                     </td>
                   </tr>
                 `;

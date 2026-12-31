@@ -480,9 +480,9 @@
     const pendingPrs = prs.filter((p) => p.status === 'PENDING_APPROVAL');
     const gate = window.TTMK_TELEMETRY.canDeployRelease(prs);
     const bugs = window.TTMK_TELEMETRY.getErrorHistory();
-    const activeRuntimeBugs = bugs.filter(
-      (b) => b && !/^QA_/.test(String(b.type || '')) && b.resolutionStatus !== 'RESOLVED_V2.5.2'
-    );
+    const isResolvedFn = window.TTMK_TELEMETRY.isBugResolved ||
+      ((b) => Boolean(b && (/^QA_/.test(String(b.type || '')) || /^RESOLVED/i.test(String(b.resolutionStatus || '')))));
+    const activeRuntimeBugs = bugs.filter((b) => b && !isResolvedFn(b));
 
     const badgeTop = document.getElementById('topPrGateBadge');
     if (badgeTop) {
@@ -693,13 +693,16 @@
                   ✅ ระบบเสถียร ไม่พบ Runtime Error / Promise Rejection / GAS Timeout ในคิว
                 </div>
               ` : bugs.map((b) => {
-                const isResolved = b.resolutionStatus === 'RESOLVED_V2.5.2' || /^QA_/.test(String(b.type || ''));
+                const isResolved = /^RESOLVED/i.test(String(b.resolutionStatus || '')) || /^QA_/.test(String(b.type || ''));
+                const resolvedVerLabel = /^RESOLVED_/i.test(String(b.resolutionStatus || ''))
+                  ? String(b.resolutionStatus).replace(/^RESOLVED_/i, '').toLowerCase()
+                  : 'v2.5.2';
                 return `
                 <div class="p-2.5 rounded-lg ${isResolved ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50' : 'bg-rose-50/60 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800'} font-mono">
                   <div class="flex items-center justify-between gap-2 flex-wrap font-bold ${isResolved ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}">
                     <span>[${esc(b.type)}] ${esc(b.id)}</span>
                     <span class="flex items-center gap-1.5">
-                      <span class="px-1.5 py-0.2 rounded ${isResolved ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'} text-[9px]">${isResolved ? '✓ RESOLVED v2.5.2' : '🔴 LIVE ERROR'}</span>
+                      <span class="px-1.5 py-0.2 rounded ${isResolved ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'} text-[9px]">${isResolved ? `✓ RESOLVED ${esc(resolvedVerLabel)}` : '🔴 LIVE ERROR'}</span>
                       <span class="px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[9px]">${esc(b.sourceOrigin || b.platform || 'DEVICE')}</span>
                       <span>${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
                     </span>

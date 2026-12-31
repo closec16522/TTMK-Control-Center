@@ -144,6 +144,7 @@
       }
     };
 
+    window.EMPTY_IMG_DATA_URI = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     window.__TTMK_DRIVE_PROXY_CACHE__ = {};
     window.extractGoogleDriveFileId = function(url) {
       if (!url || typeof url !== 'string') return '';
@@ -151,6 +152,43 @@
                 url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
                 url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
       return (m && m[1]) ? m[1].split('=')[0] : '';
+    };
+
+    window.findLocalManifestFaceByFileId = function(fileId, localPrefix) {
+      if (!fileId || !window.LOCAL_ALCOHOL_FILES) return '';
+      const suffix = '_' + fileId + '.jpg';
+      let matched = '';
+      window.LOCAL_ALCOHOL_FILES.forEach(function(fname) {
+        if (!matched && fname.endsWith(suffix)) matched = fname;
+      });
+      return matched ? ((localPrefix || './assets/alcohol_evidence/') + matched) : '';
+    };
+
+    window.normalizeDriveImageUrl = function(rawUrl, localPrefix) {
+      if (!rawUrl || typeof rawUrl !== 'string') return '';
+      const s = rawUrl.trim();
+      if (!s || s === '-') return '';
+      if (s.startsWith('data:image/') || s.startsWith('blob:')) return s;
+      const fid = window.extractGoogleDriveFileId(s);
+      if (fid) {
+        if (window.__TTMK_DRIVE_PROXY_CACHE__[fid]) {
+          return window.__TTMK_DRIVE_PROXY_CACHE__[fid];
+        }
+        const localMatch = window.findLocalManifestFaceByFileId(fid, localPrefix);
+        if (localMatch) return localMatch;
+        if (typeof window.fetchPrivateDriveThumbViaGas === 'function') {
+          window.fetchPrivateDriveThumbViaGas(fid);
+        }
+        return 'https://drive.google.com/thumbnail?id=' + fid + '&sz=w600';
+      }
+      return s;
+    };
+
+    window.toGoogleDriveViewUrl = function(rawUrl, fallbackFolderId) {
+      const fid = window.extractGoogleDriveFileId(rawUrl || '');
+      if (fid) return 'https://drive.google.com/file/d/' + fid + '/view';
+      if (rawUrl && /^https?:\/\//i.test(rawUrl)) return rawUrl;
+      return fallbackFolderId ? ('https://drive.google.com/drive/folders/' + fallbackFolderId) : '#';
     };
 
     window.fetchPrivateDriveThumbViaGas = async function(fileId) {
@@ -497,7 +535,7 @@
     .sidebar-item.active i {
       color: #ffffff !important;
     }
-    .sidebar-item.active span[class*="bg-"]:not(#navPrGateBadge):not(#navChatUnreadBadge) {
+    .sidebar-item.active span[class*="bg-"]:not(#navPrGateBadge) {
       background: rgba(255, 255, 255, 0.22) !important;
       color: #ffffff !important;
       border-color: rgba(255, 255, 255, 0.4) !important;
@@ -724,25 +762,17 @@
         <span class="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 font-mono font-bold">LIVE</span>
       </button>
 
-      <!-- 8.2 Admin Driver Chat & LINE Official Account (PC) -->
-      <button onclick="switchTab('admin-chat')" id="nav-admin-chat" data-menu-key="admin-chat" class="sidebar-item pl-7 text-xs flex items-center group">
-        <i class="fa-solid fa-comments w-4 text-center mr-2 text-emerald-500 group-hover:scale-110 transition"></i>
-        <span class="flex-1 text-left font-bold">8.2 แชท พขร. & LINE OA</span>
-        <span id="navChatUnreadBadge" class="hidden text-[9px] px-1.5 py-0.5 rounded-full bg-rose-600 text-white font-mono font-bold mr-1">0</span>
-        <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-[#06C755]/15 text-[#06C755] font-mono font-extrabold">LINE</span>
-      </button>
-
-      <!-- 8.3 Admin Policy Documents, Safety E-Book & Driver/Assistant Sign Matrix -->
+      <!-- 8.2 Admin Policy Documents, Safety E-Book & Driver/Assistant Sign Matrix -->
       <button onclick="switchTab('admin-docs')" id="nav-admin-docs" data-menu-key="admin-docs" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-book-open-reader w-4 text-center mr-2 text-purple-500 group-hover:scale-110 transition"></i>
-        <span class="flex-1 text-left font-bold">8.3 เอกสาร/E-Book & รับทราบ</span>
+        <span class="flex-1 text-left font-bold">8.2 เอกสาร/E-Book & รับทราบ</span>
         <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-600 dark:text-purple-400 font-mono font-extrabold">SIGN</span>
       </button>
 
-      <!-- 8.4 Driver Rewards & Append-Only Points Ledger -->
+      <!-- 8.3 Driver Rewards & Append-Only Points Ledger -->
       <button onclick="switchTab('driver-rewards')" id="nav-driver-rewards" data-menu-key="rewards" class="sidebar-item pl-7 text-xs flex items-center group">
         <i class="fa-solid fa-trophy w-4 text-center mr-2 text-amber-500 group-hover:scale-110 transition"></i>
-        <span class="flex-1 text-left font-bold">8.4 คะแนนสะสม & แลกรางวัล</span>
+        <span class="flex-1 text-left font-bold">8.3 คะแนนสะสม & แลกรางวัล</span>
         <span class="text-[8.5px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono font-extrabold">POINTS</span>
       </button>
 
@@ -770,17 +800,10 @@
       <div class="pt-3 pb-1 border-t border-slate-100 dark:border-slate-800">
         <div class="flex items-center justify-between px-2 mb-2">
           <span class="text-[9.5px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider font-mono">แอปพลิเคชันในระบบ</span>
-          <span class="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">7 Connected</span>
+          <span class="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">6 Connected</span>
         </div>
         
         <div class="space-y-1">
-          <button type="button" onclick="openLineOaDockedChatWindow()" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-slate-800 hover:text-[#06C755] transition group border border-transparent">
-            <span class="flex items-center gap-2">
-              <i class="fa-brands fa-line text-[#06C755] text-sm"></i>
-              <span class="text-[11px] font-bold">LINE OA Chat (สำหรับ PC)</span>
-            </span>
-            <i class="fa-solid fa-arrow-up-right-from-square text-[9px] text-slate-400 group-hover:text-[#06C755] transition"></i>
-          </button>
           <a href="./TTMK-Mobile/index.html" target="_blank" class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-slate-800 hover:text-indigo-600 transition group border border-transparent">
             <span class="flex items-center gap-2">
               <i class="fa-solid fa-mobile-retro text-indigo-600 text-xs"></i>
@@ -925,14 +948,6 @@
                 class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-cyan-50 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 transition border border-cyan-200 dark:border-cyan-800">
           <i class="fa-solid fa-mobile-screen-button mr-1 text-[11px] text-cyan-600"></i>
           <span class="hidden md:inline">Phone Simulator</span>
-        </button>
-
-        <!-- Admin Driver Chat & LINE OA Quick Button -->
-        <button type="button" onclick="switchTab('admin-chat')"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-[#06C755]/15 dark:bg-[#06C755]/25 text-emerald-800 dark:text-emerald-300 hover:bg-[#06C755]/25 transition border border-[#06C755]/40">
-          <i class="fa-brands fa-line text-sm text-[#06C755]"></i>
-          <span class="hidden md:inline">แชท พขร. & LINE OA</span>
-          <span id="topChatUnreadBadge" class="hidden px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono">0</span>
         </button>
 
         <!-- Sheets Sync Button -->
@@ -3221,13 +3236,6 @@
       </section>
 
       <!-- ============================================================== -->
-      <!-- TAB 7.2: Admin Driver Chat, WebRTC VoIP & LINE OA Hub (PC)     -->
-      <!-- ============================================================== -->
-      <section id="tab-admin-chat" class="tab-content space-y-3">
-        <div id="adminChatHubMount"></div>
-      </section>
-
-      <!-- ============================================================== -->
       <!-- TAB 7.3: Admin Policy Docs, Safety E-Books & Sign Matrix       -->
       <!-- ============================================================== -->
       <section id="tab-admin-docs" class="tab-content space-y-3">
@@ -3860,7 +3868,7 @@
                     <span class="text-[10px] text-slate-400 flex-shrink-0">Drive</span>
                   </div>
                   <div class="h-40 rounded-lg overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center p-1 cursor-pointer" onclick="switchAlcModalTab('card')">
-                    <img id="alcDriveThumbCard" src="" alt="Thumbnail ใบรับรอง" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
+                    <img id="alcDriveThumbCard" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Thumbnail ใบรับรอง" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
                   </div>
                   <p class="text-[11px] text-slate-300 mt-2 truncate font-mono" id="alcDriveNameCard">REPORT_CARD.jpg</p>
                 </div>
@@ -3884,7 +3892,7 @@
                     <span class="text-[10px] text-slate-400 flex-shrink-0">Drive</span>
                   </div>
                   <div class="h-40 rounded-lg overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center p-1 cursor-pointer" onclick="switchAlcModalTab('face')">
-                    <img id="alcDriveThumbFace" src="" alt="Thumbnail ใบหน้า" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
+                    <img id="alcDriveThumbFace" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Thumbnail ใบหน้า" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
                   </div>
                   <p class="text-[11px] text-slate-300 mt-2 truncate font-mono" id="alcDriveNameFace">FACE_PHOTO.jpg</p>
                 </div>
@@ -3908,7 +3916,7 @@
                     <span class="text-[10px] text-slate-400 flex-shrink-0">Drive</span>
                   </div>
                   <div class="h-40 rounded-lg overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center p-1 cursor-pointer" onclick="switchAlcModalTab('meter')">
-                    <img id="alcDriveThumbMeter" src="" alt="Thumbnail เครื่องเป่าแอลกอฮอล์" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
+                    <img id="alcDriveThumbMeter" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Thumbnail เครื่องเป่าแอลกอฮอล์" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
                   </div>
                   <p class="text-[11px] text-slate-300 mt-2 truncate font-mono" id="alcDriveNameMeter">METER_PHOTO.jpg</p>
                 </div>
@@ -3932,7 +3940,7 @@
                     <span class="text-[10px] text-slate-400 flex-shrink-0">Drive</span>
                   </div>
                   <div class="h-40 rounded-lg overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center p-1 cursor-pointer" onclick="switchAlcModalTab('bp')">
-                    <img id="alcDriveThumbBp" src="" alt="Thumbnail ความดัน" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
+                    <img id="alcDriveThumbBp" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Thumbnail ความดัน" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded" onerror="handleEvidenceImgError(this)" />
                   </div>
                   <p class="text-[11px] text-slate-300 mt-2 truncate font-mono" id="alcDriveNameBp">BP_PHOTO.jpg</p>
                 </div>
@@ -4804,7 +4812,7 @@
 
         <!-- 1. Photo Container -->
         <div id="modalPhotoContainer" class="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 shadow-inner group">
-          <img id="photoModalImg" src="" alt="Location Photo" class="w-full h-60 sm:h-72 object-cover object-center transition duration-300">
+          <img id="photoModalImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Location Photo" class="w-full h-60 sm:h-72 object-cover object-center transition duration-300">
           <div class="absolute bottom-2 left-2 px-2.5 py-1 rounded-lg bg-slate-900/85 backdrop-blur-sm text-white text-[11px] font-semibold flex items-center gap-1.5 border border-white/20">
             <i class="fa-brands fa-google text-blue-400"></i>
             <span>Google Maps Place Preview</span>
@@ -4819,7 +4827,7 @@
 
         <!-- 2. Live Map Embed Iframe Container -->
         <div id="modalMapIframeContainer" class="hidden relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shadow-inner">
-          <iframe id="photoModalMapIframe" src="" class="w-full h-60 sm:h-72 border-0" loading="lazy" allowfullscreen></iframe>
+          <iframe id="photoModalMapIframe" src="about:blank" class="w-full h-60 sm:h-72 border-0" loading="lazy" allowfullscreen></iframe>
           <div class="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm text-slate-800 dark:text-white text-[10px] font-bold shadow border border-slate-200 dark:border-slate-700">
             <i class="fa-solid fa-satellite text-blue-600 mr-1"></i> Interactive Map
           </div>
@@ -5126,7 +5134,6 @@
       'thai-calendar': 'ปฏิทินไทยตั้งโต๊ะเขียนด้วยลายมือ • วันพระ วันหยุดราชการ ปฏิทินจีน & คิวงานขนส่ง (Thai Desk Calendar)',
       driver: 'Mobile Driver App Simulator (POD สำหรับคนขับ)',
       'mobile-simulator': 'TTMK Mobile — Phone Simulator, OTA App Version & Bug Inspector',
-      'admin-chat': 'ศูนย์แชทพนักงานขับรถ 1:1, โทร VoIP & LINE Official Account (Admin PC Console)',
       'admin-docs': 'จัดการเอกสารนโยบาย, คู่มือ E-Book & ตรวจสอบสถานะการเซ็นรับทราบ (พขร. / ผขถ.)',
       settings: 'การตั้งค่าระบบและคีย์ความปลอดภัย (System_Config)'
     };
@@ -5949,7 +5956,10 @@
             if (resp.ok) {
               const data = await resp.json();
               if (data.drivers && data.drivers.length > 0) {
-                appState.drivers = data.drivers;
+                appState.drivers = data.drivers.map(d => Object.assign({}, d, {
+                  driveFaceViewUrl: d.driveViewUrl || d.masterFaceUrl || '',
+                  masterFaceUrl: window.normalizeDriveImageUrl(d.masterFaceUrl || d.cdnFaceUrl || d.localFaceUrl || '')
+                }));
                 appState.alcoholLogs = data.alcoholLogs || [];
                 if (data.truckLogs && data.truckLogs.length > 0) {
                   appState.truckLogs = data.truckLogs;
@@ -6133,7 +6143,10 @@
           if (gasResp.ok) {
             const gData = await gasResp.json();
             if (gData.drivers && gData.drivers.length > 0) {
-              appState.drivers = gData.drivers;
+              appState.drivers = gData.drivers.map(d => Object.assign({}, d, {
+                driveFaceViewUrl: d.driveViewUrl || d.masterFaceUrl || '',
+                masterFaceUrl: window.normalizeDriveImageUrl(d.masterFaceUrl || '')
+              }));
               loaded = true;
             }
           }
@@ -9411,9 +9424,7 @@
       document.getElementById('modalDriverFaceStatus').textContent = faceText;
 
       const driveBtn = document.getElementById('modalDrivePhotoBtn');
-      driveBtn.href = (d.masterFaceUrl && d.masterFaceUrl.startsWith('http')) 
-        ? d.masterFaceUrl 
-        : `https://drive.google.com/drive/folders/${CONFIG.DRIVE_FOLDER_ALCOHOL}`;
+      driveBtn.href = window.toGoogleDriveViewUrl(d.driveFaceViewUrl || d.masterFaceUrl, CONFIG.DRIVE_FOLDER_ALCOHOL);
 
       document.getElementById('driverModal').classList.remove('hidden');
     }
@@ -11968,7 +11979,7 @@ function closeRoutePhotoModal() {
   const modal = document.getElementById('routePhotoModal');
   if (modal) modal.classList.add('hidden');
   const mapIframe = document.getElementById('photoModalMapIframe');
-  if (mapIframe) mapIframe.src = '';
+  if (mapIframe) mapIframe.src = 'about:blank';
 }
 
 // คัดลอกพิกัด GPS ของสถานที่ใน Modal
@@ -12905,7 +12916,6 @@ function closeRoutePlanPrintModal() {
   </script>
   <script src="./ttmk-rbac-updater.js"></script>
   <script src="./erp_driver_app_control.js"></script>
-  <script src="./admin_chat_and_line_oa.js"></script>
   <script src="./admin_docs_ebook_center.js"></script>
   <script src="./thai_desk_calendar.js"></script>
   <script src="./enterprise_fleet_ops.js"></script>

@@ -18,12 +18,30 @@
   const ERP_VEH_LIST_KEY = 'TTMK_ERP_VEHICLES';
 
   const FALLBACK_GAS_URL = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
+  const EMPTY_IMG_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+  function toDirectMasterFaceUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const s = rawUrl.trim();
+    if (!s || s === '-' || s === EMPTY_IMG_PIXEL) return '';
+    if (typeof window !== 'undefined' && typeof window.normalizeDriveImageUrl === 'function') {
+      return window.normalizeDriveImageUrl(s);
+    }
+    if (s.startsWith('data:image/') || s.startsWith('blob:')) return s;
+    const m = s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+              s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+              s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (m && m[1]) {
+      const fid = m[1].split('=')[0];
+      return `https://drive.google.com/thumbnail?id=${fid}&sz=w600`;
+    }
+    return s;
+  }
 
   const DEFAULT_APP_PERMS = {
     alcohol: true,
     truck: true,
     maintenance: true,
-    chatVoip: true,
     reportsPdf: true,
     requireFaceMatch: true
   };
@@ -210,7 +228,20 @@
     try { localStorage.setItem(key, JSON.stringify(Array.from(new Set(arr)))); } catch (_) {}
   }
 
-  function loadErpDriverOverrides() { return loadJsonMap(ERP_DRV_STORAGE_KEY); }
+  function loadErpDriverOverrides() {
+    const map = loadJsonMap(ERP_DRV_STORAGE_KEY);
+    let dirty = false;
+    Object.keys(map).forEach((k) => {
+      const item = map[k];
+      if (item && item.masterFaceUrl && /\/file\/d\/[^/]+\/view/i.test(String(item.masterFaceUrl))) {
+        item.driveFaceViewUrl = item.driveFaceViewUrl || item.masterFaceUrl;
+        item.masterFaceUrl = toDirectMasterFaceUrl(item.masterFaceUrl);
+        dirty = true;
+      }
+    });
+    if (dirty) saveJsonMap(ERP_DRV_STORAGE_KEY, map);
+    return map;
+  }
   function saveErpDriverOverrides(m) { saveJsonMap(ERP_DRV_STORAGE_KEY, m); }
   function loadDeletedDriverIds() { return loadJsonArray(ERP_DRV_DELETED_KEY); }
   function saveDeletedDriverIds(a) { saveJsonArray(ERP_DRV_DELETED_KEY, a); }
@@ -253,7 +284,8 @@
 
     const statusUpper = String(d.status || 'ACTIVE').trim().toUpperCase();
     const validStatus = ['ACTIVE', 'LOCKED', 'INACTIVE'].includes(statusUpper) ? statusUpper : 'ACTIVE';
-    const masterUrl = d.masterFaceUrl || d.cdnFaceUrl || d.localFaceUrl || '';
+    const rawMasterSource = d.masterFaceUrl || d.cdnFaceUrl || d.localFaceUrl || '';
+    const masterUrl = toDirectMasterFaceUrl(rawMasterSource);
     const hasFace = Boolean(d.hasMasterFace || (masterUrl && masterUrl.length > 5));
 
     // Scrub accidentally entered 11-15 digit Thai Citizen IDs / phone numbers out of Vehicle_Plate (PDPA Data Hygiene)
@@ -800,9 +832,7 @@
         if (driverId.toLowerCase() === 'driver_id') return;
 
         const masterRaw = String(d.masterFaceUrl || '');
-        let directFace = masterRaw;
-        const m = masterRaw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || masterRaw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-        if (m && m[1]) directFace = `https://lh3.googleusercontent.com/d/${m[1]}`;
+        const directFace = toDirectMasterFaceUrl(masterRaw);
 
         parsed.push({
           driverId: driverId || `DRV-${String(idx + 1).padStart(3, '0')}`,
@@ -812,8 +842,9 @@
           vehiclePlate: d.vehiclePlate || d.plate || '',
           department: d.department || 'แผนกขนส่งสินค้าทั่วไป',
           status: d.status || 'ACTIVE',
+          driveFaceViewUrl: d.driveViewUrl || masterRaw || '',
           masterFaceUrl: directFace,
-          hasMasterFace: Boolean((directFace && directFace.startsWith('http')) || d.hasBiometricTemplate || d.hasMasterFace),
+          hasMasterFace: Boolean((directFace && directFace.length > 5) || d.hasBiometricTemplate || d.hasMasterFace),
           appPin: d.appPin || '',
           appPermissionsJson: d.appPermissionsJson || ''
         });
@@ -899,7 +930,6 @@
       ${item(p.alcohol, 'fa-heart-pulse', 'ตรวจแอลกอฮอล์ & ความดัน')}
       ${item(p.truck, 'fa-truck-front', 'ตรวจรถ 6 ล้อ F-CAM-032')}
       ${item(p.maintenance, 'fa-screwdriver-wrench', 'แจ้งซ่อม & บิล VAT')}
-      ${item(p.chatVoip, 'fa-headset', 'แชท 1:1 & โทรฟรี VoIP')}
       ${item(p.reportsPdf, 'fa-file-pdf', 'รายงาน & เซ็น PDF')}
     </div>`;
   }
@@ -1468,11 +1498,6 @@
           <td class="py-2.5 px-3 text-center">${renderStatusBadgeHtml(d.status)}</td>
           <td class="py-2.5 px-3 text-right">
             <div class="inline-flex items-center gap-1 justify-end">
-              <button type="button" onclick="if(window.openAdminChatForDriver) openAdminChatForDriver('${esc(d.driverId)}')"
-                      title="เปิดห้องแชท 1:1 คุยกับ พขร. คนนี้ทันที"
-                      class="px-2 py-1 text-[11px] rounded-lg bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 hover:bg-sky-100 font-bold border border-sky-300 dark:border-sky-800 transition inline-flex items-center gap-1">
-                <i class="fa-solid fa-comments"></i> แชท
-              </button>
               <button type="button" onclick="openDriverAppInspectorModal('${esc(d.driverId)}')"
                       title="ควบคุม & จำลองทดสอบ Login แอปของ พขร. คนนี้"
                       class="px-2 py-1 text-[11px] rounded-lg bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 font-bold border border-emerald-300 dark:border-emerald-800 transition inline-flex items-center gap-1">
@@ -1567,7 +1592,7 @@
           <div>
             <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">รูปใบหน้าต้นแบบ (Face 1:1)</label>
             <div class="flex items-center gap-2">
-              <img id="erpDriverFacePreview" src="" alt="Face" class="w-10 h-10 rounded-lg object-cover border border-slate-300 dark:border-slate-700 bg-slate-200 hidden">
+              <img id="erpDriverFacePreview" src="${EMPTY_IMG_PIXEL}" alt="Face" class="w-10 h-10 rounded-lg object-cover border border-slate-300 dark:border-slate-700 bg-slate-200 hidden">
               <label class="px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-bold text-[11px] text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-100 inline-flex items-center gap-1">
                 <i class="fa-solid fa-upload text-emerald-600"></i> อัปโหลดรูปหน้า
                 <input type="file" accept="image/*" class="hidden" onchange="erpHandleMasterFaceFile(this)">
@@ -1593,10 +1618,6 @@
           <label class="flex items-center gap-2 p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
             <input type="checkbox" id="erpPermMaint" checked class="rounded text-blue-600">
             <span>🔧 แจ้งซ่อมบำรุง & บิล VAT 7%</span>
-          </label>
-          <label class="flex items-center gap-2 p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
-            <input type="checkbox" id="erpPermChat" checked class="rounded text-blue-600">
-            <span>💬 แชทศูนย์ควบคุม 1:1 & โทร VoIP</span>
           </label>
           <label class="flex items-center gap-2 p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
             <input type="checkbox" id="erpPermReports" checked class="rounded text-blue-600">
@@ -1785,12 +1806,12 @@
         document.getElementById('erpPermAlcohol').checked = p.alcohol !== false;
         document.getElementById('erpPermTruck').checked = p.truck !== false;
         document.getElementById('erpPermMaint').checked = p.maintenance !== false;
-        document.getElementById('erpPermChat').checked = p.chatVoip !== false;
         document.getElementById('erpPermReports').checked = p.reportsPdf !== false;
         document.getElementById('erpPermFaceReq').checked = p.requireFaceMatch !== false;
 
-        if (d.masterFaceUrl && facePrev) {
-          facePrev.src = d.masterFaceUrl;
+        const safeFacePreviewUrl = toDirectMasterFaceUrl(d.masterFaceUrl);
+        if (safeFacePreviewUrl && facePrev) {
+          facePrev.src = safeFacePreviewUrl;
           facePrev.classList.remove('hidden');
         }
       }
@@ -1804,7 +1825,7 @@
       document.getElementById('erpDriverPinInput').value = '1234';
       document.getElementById('erpDriverPlateInput').value = '-';
       if (fleetSel) fleetSel.value = '__NONE__';
-      ['erpPermAlcohol', 'erpPermTruck', 'erpPermMaint', 'erpPermChat', 'erpPermReports', 'erpPermFaceReq'].forEach((cid) => {
+      ['erpPermAlcohol', 'erpPermTruck', 'erpPermMaint', 'erpPermReports', 'erpPermFaceReq'].forEach((cid) => {
         const el = document.getElementById(cid);
         if (el) el.checked = true;
       });
@@ -1916,7 +1937,6 @@
       alcohol: Boolean(document.getElementById('erpPermAlcohol')?.checked),
       truck: Boolean(document.getElementById('erpPermTruck')?.checked),
       maintenance: Boolean(document.getElementById('erpPermMaint')?.checked),
-      chatVoip: Boolean(document.getElementById('erpPermChat')?.checked),
       reportsPdf: Boolean(document.getElementById('erpPermReports')?.checked),
       requireFaceMatch: Boolean(document.getElementById('erpPermFaceReq')?.checked)
     };
@@ -2121,15 +2141,11 @@
                   <input type="checkbox" id="inspChkMnt" onchange="inspUpdateLivePermission()" class="w-4 h-4">
                 </label>
                 <label class="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
-                  <span class="font-bold">💬 4. แชทศูนย์ควบคุม & โทร VoIP</span>
-                  <input type="checkbox" id="inspChkChat" onchange="inspUpdateLivePermission()" class="w-4 h-4">
-                </label>
-                <label class="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
-                  <span class="font-bold">📄 5. รายงานส่วนตัว & เซ็น PDF</span>
+                  <span class="font-bold">📄 4. รายงานส่วนตัว & เซ็น PDF</span>
                   <input type="checkbox" id="inspChkRep" onchange="inspUpdateLivePermission()" class="w-4 h-4">
                 </label>
                 <label class="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
-                  <span class="font-bold">👤 6. บังคับสแกนหน้า 1:1 ก่อนเป่า</span>
+                  <span class="font-bold">👤 5. บังคับสแกนหน้า 1:1 ก่อนเป่า</span>
                   <input type="checkbox" id="inspChkFace" onchange="inspUpdateLivePermission()" class="w-4 h-4">
                 </label>
               </div>
@@ -2197,7 +2213,6 @@
     document.getElementById('inspChkAlc').checked = p.alcohol !== false;
     document.getElementById('inspChkTrk').checked = p.truck !== false;
     document.getElementById('inspChkMnt').checked = p.maintenance !== false;
-    document.getElementById('inspChkChat').checked = p.chatVoip !== false;
     document.getElementById('inspChkRep').checked = p.reportsPdf !== false;
     document.getElementById('inspChkFace').checked = p.requireFaceMatch !== false;
 
@@ -2282,7 +2297,6 @@
       alcohol: document.getElementById('inspChkAlc').checked,
       truck: document.getElementById('inspChkTrk').checked,
       maintenance: document.getElementById('inspChkMnt').checked,
-      chatVoip: document.getElementById('inspChkChat').checked,
       reportsPdf: document.getElementById('inspChkRep').checked,
       requireFaceMatch: document.getElementById('inspChkFace').checked
     };
@@ -2396,7 +2410,7 @@
     ].join('\n');
 
     navigator.clipboard.writeText(msg).then(() => {
-      Swal.fire({ icon: 'success', title: 'คัดลอกบัตรข้อมูล Login แล้ว!', text: 'นำไปวางส่งในห้องแชทหรือ LINE ให้คนขับได้ทันที', timer: 1800, showConfirmButton: false });
+      Swal.fire({ icon: 'success', title: 'คัดลอกบัตรข้อมูล Login แล้ว!', text: 'นำไปส่งต่อให้คนขับเข้าใช้งานได้ทันที', timer: 1800, showConfirmButton: false });
     });
   };
 

@@ -208,7 +208,6 @@ const MobileState = {
   driver: null,
   driversList: [...SEED_DRIVERS],
   reports: [],
-  chatMessages: [],
   offlineQueue: [],
   activeTab: 'home',
   reportFilter: 'all',
@@ -387,12 +386,44 @@ function formatThaiDateTime(dateObj = new Date()) {
   return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
 }
 
+const KNOWN_LOCAL_DRIVE_FACES = {
+  '1nE0044o563jAJr86OZJHdO8u6Y_g4NEc': 'DRIVE_FACE_1_1nE0044o563jAJr86OZJHdO8u6Y_g4NEc.jpg',
+  '1RFZK8PcukfCj6olKcE7BZx1StDCO2jkG': 'DRIVE_FACE_1234567_1RFZK8PcukfCj6olKcE7BZx1StDCO2jkG.jpg',
+  '1RgCo_18Kiz7UHqatOD4DGVFNoVkTV448': 'DRIVE_FACE_DRV-999_1RgCo_18Kiz7UHqatOD4DGVFNoVkTV448.jpg',
+  '1f7UT7wtn09q_6enyp1J3c2gmTMYjW77Z': 'DRIVE_FACE_DRV730819_1f7UT7wtn09q_6enyp1J3c2gmTMYjW77Z.jpg',
+  '1UJcGYbTRV92w1gFiPSNhic1sTBPLNWDe': 'FACE_Drv70-9312_20261012_112021.jpg',
+  '1Ew1vJ_3AVR77pD5XZ7wEd8qI_c8Z8_SX': 'DRIVE_FACE_71-8686_1Ew1vJ_3AVR77pD5XZ7wEd8qI_c8Z8_SX.jpg',
+  '1heZWHll11K2GOyZqQo__LkjlvgeXwzGI': 'DRIVE_FACE_DRV73-1735_1heZWHll11K2GOyZqQo__LkjlvgeXwzGI.jpg',
+  '1uNSHrl2L7rgU1e_0vU5jOPs2J1PPS9s9': 'DRIVE_FACE_DRV-003_1uNSHrl2L7rgU1e_0vU5jOPs2J1PPS9s9.jpg',
+  '15z8xhItKY3wj4XfYHbQh9yflHBftKBpR': 'DRIVE_FACE_DRV-004_15z8xhItKY3wj4XfYHbQh9yflHBftKBpR.jpg',
+  '1SQEY2MNnu-TwFIqmvSE5BA2YQw-kKtOz': 'DRIVE_FACE_DRV-005_1SQEY2MNnu-TwFIqmvSE5BA2YQw-kKtOz.jpg',
+  '1m7u40acpWeh7whOcwkhZN2oMiLhKAoVB': 'DRIVE_FACE_DRV-006_1m7u40acpWeh7whOcwkhZN2oMiLhKAoVB.jpg',
+  '1odNfycIXlaXirx3Mhd9yhGeWES9yMVxv': 'DRIVE_FACE_DRV-007_1odNfycIXlaXirx3Mhd9yhGeWES9yMVxv.jpg',
+  '1nSm2PnubUQHfeBhicMk-nFiCzfYM257E': 'DRIVE_FACE_DRV-008_1nSm2PnubUQHfeBhicMk-nFiCzfYM257E.jpg',
+  '1MFudfru7NKayubKlmPjhHBgXZxGBtmq4': 'DRIVE_FACE_DRV-009_1MFudfru7NKayubKlmPjhHBgXZxGBtmq4.jpg',
+  '1NKeWGzUTTNBykLIFHWMO91NvYAMxgDYG': 'DRIVE_FACE_DRV-010_1NKeWGzUTTNBykLIFHWMO91NvYAMxgDYG.jpg',
+  '1QAuM7xMA9AVg1Ncy8So_Rj9IYVoFz-vo': 'DRIVE_FACE_DRV-011_1QAuM7xMA9AVg1Ncy8So_Rj9IYVoFz-vo.jpg'
+};
+
 function toDirectDriveImage(url) {
   if (!url) return '';
   const s = String(url).trim();
-  if (s.startsWith('data:image') || s.includes('lh3.googleusercontent.com')) return s;
-  const m = s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (m && m[1]) return `https://lh3.googleusercontent.com/d/${m[1]}`;
+  if (!s || s === '-') return '';
+  if (s.startsWith('data:image') || s.startsWith('blob:')) return s;
+  const isNativeApkHost = typeof window !== 'undefined' && window.location && window.location.hostname === 'ttmk-driver.local';
+  if (!isNativeApkHost && s.startsWith('./assets/alcohol_evidence/')) {
+    return '../' + s.slice(2);
+  }
+  const m = s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+            s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+            s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) {
+    const fid = m[1].split('=')[0];
+    if (!isNativeApkHost && KNOWN_LOCAL_DRIVE_FACES[fid]) {
+      return `../assets/alcohol_evidence/${KNOWN_LOCAL_DRIVE_FACES[fid]}`;
+    }
+    return `https://drive.google.com/thumbnail?id=${fid}&sz=w600`;
+  }
   return s;
 }
 
@@ -526,29 +557,6 @@ async function ensureSeedDataForDriver(driver) {
       await TTMK_DB.putItem('reports', rep);
     }
   }
-
-  // Ensure clean single welcome message in 1:1 Control Center Chat (no technical backup clutter)
-  const allMsgs = await TTMK_DB.getAll('chat_messages');
-  // Auto-clean legacy technical MSG-WELCOME-2 if present from earlier sessions
-  for (const oldM of allMsgs) {
-    if (String(oldM.msgId || '').startsWith('MSG-WELCOME-2-')) {
-      await TTMK_DB.deleteItem('chat_messages', oldM.msgId);
-    }
-  }
-  const myMsgs = allMsgs.filter((m) => m.driverId === driver.driverId && !String(m.msgId || '').startsWith('MSG-WELCOME-2-'));
-  if (myMsgs.length === 0) {
-    const now = Date.now();
-    await TTMK_DB.putItem('chat_messages', {
-      msgId: `MSG-WELCOME-1-${driver.driverId}`,
-      driverId: driver.driverId,
-      sender: 'admin',
-      senderName: 'ศูนย์ควบคุมการเดินรถ TTMK',
-      text: `สวัสดีครับคุณ ${driver.driverName} 👋 ติดต่อแจ้งงาน ส่งรูปหน้างาน หรือกดปุ่มโทรฟรีหาศูนย์ควบคุมได้ที่นี่ตลอด 24 ชม. ครับ`,
-      photoUrl: '',
-      createdAt: now - 60000,
-      timeLabel: formatThaiDateTime(new Date(now - 60000))
-    });
-  }
 }
 
 /* ==========================================================================
@@ -558,7 +566,6 @@ const DEFAULT_DRIVER_APP_PERMS = {
   alcohol: true,
   truck: true,
   maintenance: true,
-  chatVoip: true,
   reportsPdf: true,
   requireFaceMatch: true
 };
@@ -582,12 +589,14 @@ function applyLocalErpDriverOverrides() {
       const prev = byId.get(kUpper) || {};
       const plate = ov.vehiclePlate || prev.vehiclePlate || '70-8899 กทม.';
       const isEv = plate.includes('8297') || plate.includes('1735') || plate.includes('5079') || plate.includes('5463') || String(ov.department || '').includes('EV');
+      const mergedFaceRaw = ov.masterFaceUrl || prev.masterFaceUrl || '';
       byId.set(kUpper, Object.assign({}, prev, ov, {
         driverId: String(ov.driverId || kUpper).toUpperCase(),
         phone: normalizeThaiPhone(ov.phone || prev.phone || ''),
         pin: String(ov.appPin || ov.pin || prev.pin || '1234'),
         fuelType: isEv ? 'EV' : 'ICE',
         status: String(ov.status || prev.status || 'ACTIVE').toUpperCase(),
+        masterFaceUrl: mergedFaceRaw ? toDirectDriveImage(mergedFaceRaw) : createAvatarSvgDataUri(String(ov.driverId || kUpper).toUpperCase()),
         appPermissions: Object.assign({}, DEFAULT_DRIVER_APP_PERMS, prev.appPermissions || {}, ov.appPermissions || {})
       }));
     });
@@ -766,8 +775,6 @@ async function syncRegisteredDriversFromGoogleSheet() {
 // Extension Actions that MUST NOT be POSTed to an older GAS deployment (whose unguarded fallback appends to Alcohol_Logs!)
 const EXT_V2_ACTIONS = new Set([
   'saveAppHeartbeat',
-  'saveChatMessage',
-  'monthlyBackupChatToDrive',
   'saveDocAck',
   'saveCompanyDoc',
   'deleteCompanyDoc',
@@ -783,11 +790,10 @@ async function verifyGasExtV2Capability(endpointUrl) {
   const p = (async () => {
     try {
       const sep = endpointUrl.includes('?') ? '&' : '?';
-      const resp = await fetch(`${endpointUrl}${sep}action=listChat&driverId=CAP_PROBE`, { method: 'GET' });
+      const resp = await fetch(`${endpointUrl}${sep}action=pingExtV2`, { method: 'GET' });
       if (!resp.ok) return false;
       const json = await resp.json();
-      // Only v2+ Code.gs returns an explicit `messages` array for action=listChat
-      return Boolean(json && Array.isArray(json.messages));
+      return Boolean(json && (json.extV2Supported || Array.isArray(json.docs)));
     } catch (e) {
       return false;
     }

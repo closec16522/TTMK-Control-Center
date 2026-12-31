@@ -400,6 +400,113 @@ test('6.1 Every HTML page loads ttmk-telemetry-pr.js in <head> FIRST and all inl
   }
 });
 
+test('6.2 Zero empty <img/iframe src=""> or .src="" across all HTML/JS modules and all JS files compile with zero SyntaxErrors', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const htmlFiles = [
+    'index.html',
+    'TTMK-Mobile/index.html',
+    'TTMK-Mobile/simulator.html',
+    'Alcohol/index.html',
+    'Alcohol/register.html',
+    'CheckTruck/index.html',
+    'maintenance/index.html'
+  ];
+  for (const rel of htmlFiles) {
+    const html = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    assert.strictEqual(
+      /<(img|iframe)\b[^>]*\bsrc=["']\s*["']/i.test(html),
+      false,
+      `${rel} must NOT contain empty <img src=""> or <iframe src=""> tags!`
+    );
+  }
+
+  const jsFiles = [
+    'ttmk-telemetry-pr.js',
+    'ttmk-rbac-updater.js',
+    'erp_driver_app_control.js',
+    'enterprise_fleet_ops.js',
+    'admin_docs_ebook_center.js',
+    'admin_chat_and_line_oa.js',
+    'thai_desk_calendar.js',
+    'server.js',
+    'TTMK-Mobile/js/ttmk-telemetry-pr.js',
+    'TTMK-Mobile/js/ttmk-rbac-updater.js',
+    'TTMK-Mobile/js/config-and-db.js',
+    'TTMK-Mobile/js/modules-wizard.js',
+    'TTMK-Mobile/js/reports-chat-voip.js',
+    'TTMK-Mobile/js/driver-history-docs-ebook.js',
+    'TTMK-Mobile/js/mobile-enterprise-addons.js',
+    'TTMK-Mobile/js/app-main.js',
+    'Alcohol/app.js',
+    'Alcohol/register.js',
+    'maintenance/app.js'
+  ];
+  for (const rel of jsFiles) {
+    const code = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    new vm.Script(code, { filename: rel });
+    assert.strictEqual(
+      /<img\b[^>]*\bsrc=["']\s*["']/i.test(code) || /\.src\s*=\s*["']\s*["']/.test(code),
+      false,
+      `${rel} must NOT assign empty src="" on image/iframe elements!`
+    );
+  }
+});
+
+test('6.3 Pre-fix RESOURCE_LOAD_ERROR (#1 /file/d/<ID>/view & #2 empty img src) reconciles LIVE ERROR to 0 while new post-fix errors stay LIVE', () => {
+  TTMK_TELEMETRY.clearErrorHistory();
+
+  // Simulate historical pre-fix RESOURCE_LOAD_ERROR #1 & #2 pulled from Bug_Logs / stored before v2.5.3 fix
+  TTMK_TELEMETRY.recordError('RESOURCE_LOAD_ERROR', {
+    id: 'ERR-OLD-DRIVE-VIEW',
+    timestamp: '2026-12-27T12:10:00.000Z',
+    message: 'โหลดไฟล์ IMG ไม่สำเร็จ: https://drive.google.com/file/d/1RgCo_18Kiz7UHqatOD4DGVFNoVkTV448/view?usp=drivesdk',
+    source: 'https://drive.google.com/file/d/1RgCo_18Kiz7UHqatOD4DGVFNoVkTV448/view?usp=drivesdk',
+    skipCloudQueue: true
+  });
+  TTMK_TELEMETRY.recordError('RESOURCE_LOAD_ERROR', {
+    id: 'ERR-OLD-EMPTY-SRC',
+    timestamp: '2026-12-27T12:10:05.000Z',
+    message: 'โหลดไฟล์ IMG ไม่สำเร็จ: https://closec16522.github.io/TTMK-Control-Center/index.html',
+    source: 'https://closec16522.github.io/TTMK-Control-Center/index.html',
+    skipCloudQueue: true
+  });
+
+  const hist = TTMK_TELEMETRY.getErrorHistory();
+  const activeLive = hist.filter((b) => !TTMK_TELEMETRY.isBugResolved(b));
+  assert.strictEqual(activeLive.length, 0, 'Pre-fix RESOURCE_LOAD_ERROR #1 and #2 must reconcile to RESOLVED so LIVE ERROR = 0');
+
+  // Verify genuine future RESOURCE_LOAD_ERROR after fix cutoff STILL triggers LIVE ERROR!
+  TTMK_TELEMETRY.recordError('RESOURCE_LOAD_ERROR', {
+    id: 'ERR-FUTURE-GENUINE',
+    timestamp: '2027-01-15T09:00:00.000Z',
+    message: 'โหลดไฟล์ IMG ไม่สำเร็จ: https://example.com/missing_photo.jpg',
+    source: 'https://example.com/missing_photo.jpg',
+    skipCloudQueue: true
+  });
+  const afterNew = TTMK_TELEMETRY.getErrorHistory().filter((b) => !TTMK_TELEMETRY.isBugResolved(b));
+  assert.strictEqual(afterNew.length, 1, 'Genuine post-fix resource errors must still surface as LIVE ERROR');
+  TTMK_TELEMETRY.clearErrorHistory();
+});
+
+test('6.4 All Chat & VoIP UI, tabs, permissions, and polling loops are completely removed', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const ccHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const mobHtml = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/index.html'), 'utf8');
+  const simHtml = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/simulator.html'), 'utf8');
+  const erpJs = fs.readFileSync(path.join(rootDir, 'erp_driver_app_control.js'), 'utf8');
+  const repJs = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/js/reports-chat-voip.js'), 'utf8');
+  const gsRoot = fs.readFileSync(path.join(rootDir, 'google_apps_script.gs'), 'utf8');
+  const gsAlc = fs.readFileSync(path.join(rootDir, 'Alcohol/Code.gs'), 'utf8');
+
+  assert.ok(!ccHtml.includes('nav-admin-chat') && !ccHtml.includes('tab-admin-chat') && !ccHtml.includes('admin_chat_and_line_oa.js'));
+  assert.ok(!ccHtml.includes('openLineOaDockedChatWindow'));
+  assert.ok(!mobHtml.includes('tab-view-chat') && !mobHtml.includes('bnav-chat') && !mobHtml.includes('modal-voip-call'));
+  assert.ok(!simHtml.includes("openTabInSim('chat')") && !simHtml.includes('sendDriverChatMessage'));
+  assert.ok(!erpJs.includes('openAdminChatForDriver') && !erpJs.includes('erpPermChat') && !erpJs.includes('inspChkChat'));
+  assert.ok(!repJs.includes('sendDriverChatMessage') && !repJs.includes('VoipEngine') && !repJs.includes('Mobile_Chat_Logs'));
+  assert.strictEqual(gsRoot, gsAlc, 'google_apps_script.gs and Alcohol/Code.gs must stay 100% identical');
+});
+
 (async () => {
   for (const t of testQueue) {
     await t.fn();

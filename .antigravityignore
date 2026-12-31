@@ -1,0 +1,8 @@
+node_modules/
+.git/
+*.log
+*.tmp
+*.bak
+*.csv
+*.xlsx
+backup*/
