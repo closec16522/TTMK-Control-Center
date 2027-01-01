@@ -769,10 +769,17 @@ function doGet(e) {
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
+  if (action === "listUserRoles" || action === "getUserRoles") {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      users: listSanitizedUserRolesFromVault()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
     extV2Supported: true,
-    enterpriseVersion: "2.5.2",
+    enterpriseVersion: "2.5.8",
     system: "ระบบบริหารจัดการขนส่งและตรวจวัดความพร้อมพนักงาน หจก. ทั่วไทยขนส่งมงคล",
     owner: "Mr.Taweesak.kom (062-3285963)",
     status: "Service is online"
@@ -2265,7 +2272,7 @@ var PDPA_VAULT_SHEETS_SCHEMA = {
     headers: [
       "User_ID", "Display_Name", "Phone_Normalized", "Email", "Role",
       "Passcode_SHA256", "Status", "Allowed_Plates", "Last_Login_ISO",
-      "Updated_By", "Updated_At"
+      "Updated_By", "Updated_At", "Username", "Department"
     ]
   },
   Role_Permissions: {
@@ -2587,12 +2594,62 @@ function verifySessionAndRole(sessionToken, allowedRoles, requiredAction, vaultS
 }
 
 /**
- * ตรวจสอบรหัสผ่านจาก System_Config / ScriptProperties (ไม่มี Hardcode รหัสผ่านในโค้ด!)
+ * ดึงรายการบัญชีผู้ใช้งานจาก User_Roles แบบปลอดภัย (ไม่ส่ง Passcode_SHA256 ออกไปเด็ดขาด)
+ */
+function listSanitizedUserRolesFromVault(vaultSsOverride) {
+  var vaultSs = vaultSsOverride || getVaultSpreadsheet();
+  var roleSheet = vaultSs.getSheetByName("User_Roles");
+  if (!roleSheet) {
+    setupEnterprise7Sheets(getAppSpreadsheet(), vaultSs);
+    roleSheet = vaultSs.getSheetByName("User_Roles");
+  }
+  if (!roleSheet || roleSheet.getLastRow() <= 1) return [];
+  var colCount = Math.max(11, roleSheet.getLastColumn());
+  var rows = roleSheet.getRange(2, 1, roleSheet.getLastRow() - 1, colCount).getValues();
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var uid = String(rows[i][0] || "").trim().toUpperCase();
+    if (!uid) continue;
+    var displayName = String(rows[i][1] || uid).trim();
+    var phoneNorm = formatStandardThaiPhoneText(rows[i][2] || "");
+    var emailVal = String(rows[i][3] || "").trim();
+    var roleVal = String(rows[i][4] || "SUPERVISOR").trim().toUpperCase();
+    var storedHash = String(rows[i][5] || "").trim();
+    var statusVal = String(rows[i][6] || "ACTIVE").trim().toUpperCase();
+    var lastLogin = String(rows[i][8] || "").trim();
+    var updatedBy = String(rows[i][9] || "").trim();
+    var updatedAt = String(rows[i][10] || "").trim();
+    var uname = colCount >= 12 ? String(rows[i][11] || "").trim().toLowerCase() : "";
+    var dept = colCount >= 13 ? String(rows[i][12] || "").trim() : "";
+    out.push({
+      userId: uid,
+      username: uname || uid.toLowerCase(),
+      displayName: displayName,
+      phoneNormalized: phoneNorm,
+      phoneOrEmail: phoneNorm || emailVal || "-",
+      email: emailVal,
+      role: roleVal,
+      department: dept || (roleVal === "ADMIN" ? "ผู้ดูแลระบบ / ช่วยติดตามงาน" : "ทีมติดตามงาน TSM"),
+      status: statusVal === "SUSPENDED" ? "SUSPENDED" : "ACTIVE",
+      hasLoginPasscode: Boolean(storedHash && storedHash.length === 64),
+      lastLoginAt: lastLogin,
+      updatedBy: updatedBy,
+      updatedAt: updatedAt
+    });
+  }
+  return out;
+}
+
+/**
+ * ตรวจสอบรหัสผ่านจาก System_Config / ScriptProperties หรือ User_Roles (รองรับหลายบัญชี ADMIN / SUPERVISOR / DRIVER)
  * แล้วออก HMAC Signed Session Token คืนกลับไปให้ Client
  */
 function authenticateAndIssueToken(payload, vaultSs) {
   var passcode = String(payload.passcode || "").trim();
-  var requestedUser = String(payload.userId || "ADM-001").trim();
+  var requestedUser = String(payload.userId || payload.identifier || "").trim();
+  var reqUpper = requestedUser.toUpperCase();
+  var reqLower = requestedUser.toLowerCase();
+  var reqPhone = formatStandardThaiPhoneText(requestedUser);
   var props = PropertiesService.getScriptProperties();
 
   var configuredAdminPass = props.getProperty("ADMIN_PASSCODE") ||
@@ -2602,8 +2659,9 @@ function authenticateAndIssueToken(payload, vaultSs) {
     return { success: false, valid: false, message: "กรุณาระบุรหัสผ่าน" };
   }
 
-  // 1. Check Admin Passcode from System_Config / ScriptProperties
-  if (configuredAdminPass && constantTimeEqualsGas(passcode, String(configuredAdminPass).trim())) {
+  // 1. Check Primary Owner Admin Passcode from System_Config / ScriptProperties (when logging in as ADM-001 / Taweesak.kom or unspecified)
+  var isOwnerRequest = (!requestedUser || reqUpper === "ADM-001" || reqLower === "taweesak.kom" || reqLower === "admin@ttmk.co.th" || reqPhone === "0623285963");
+  if (isOwnerRequest && configuredAdminPass && constantTimeEqualsGas(passcode, String(configuredAdminPass).trim())) {
     var issued = issueSignedSessionToken({
       userId: "ADM-001",
       displayName: "Taweesak.kom",
@@ -2615,25 +2673,47 @@ function authenticateAndIssueToken(payload, vaultSs) {
       role: "ADMIN",
       sessionToken: issued.token,
       expiresAtMs: issued.expiresAtMs,
-      user: { userId: issued.userId, displayName: issued.displayName, role: issued.role }
+      user: { userId: issued.userId, username: "taweesak.kom", displayName: issued.displayName, role: issued.role }
     };
   }
 
-  // 2. Check User_Roles SHA-256 Passcode Hash for SUPERVISOR / DRIVER
+  // 2. Check User_Roles SHA-256 Passcode Hash across ALL roles (Co-Admin ADMIN, SUPERVISOR, DRIVER)
   var passHash = sha256HexGas(passcode);
   var roleSheet = vaultSs.getSheetByName("User_Roles");
   if (roleSheet && roleSheet.getLastRow() > 1) {
-    var rows = roleSheet.getRange(2, 1, roleSheet.getLastRow() - 1, 7).getValues();
+    var colCount = Math.max(11, roleSheet.getLastColumn());
+    var rows = roleSheet.getRange(2, 1, roleSheet.getLastRow() - 1, colCount).getValues();
     for (var i = 0; i < rows.length; i++) {
-      var uid = String(rows[i][0]).trim();
-      var phone = String(rows[i][2]).replace(/[^0-9]/g, "");
-      var storedHash = String(rows[i][5]).trim();
-      var status = String(rows[i][6]).trim().toUpperCase();
-      if (status === "ACTIVE" && (uid === requestedUser || phone === requestedUser) && constantTimeEqualsGas(passHash, storedHash)) {
+      var uid = String(rows[i][0] || "").trim().toUpperCase();
+      if (!uid) continue;
+      var dName = String(rows[i][1] || uid).trim();
+      var phone = formatStandardThaiPhoneText(rows[i][2] || "");
+      var email = String(rows[i][3] || "").trim().toLowerCase();
+      var rowRole = String(rows[i][4] || "SUPERVISOR").trim().toUpperCase();
+      var storedHash = String(rows[i][5] || "").trim().toLowerCase();
+      var status = String(rows[i][6] || "ACTIVE").trim().toUpperCase();
+      var uname = colCount >= 12 ? String(rows[i][11] || "").trim().toLowerCase() : "";
+      var dept = colCount >= 13 ? String(rows[i][12] || "").trim() : "";
+
+      var idMatched = !requestedUser
+        ? (rowRole === "ADMIN" || rowRole === "SUPERVISOR")
+        : (uid === reqUpper ||
+           (uname && uname === reqLower) ||
+           (email && email === reqLower) ||
+           dName.toLowerCase() === reqLower ||
+           (reqPhone && reqPhone.length >= 9 && phone === reqPhone));
+
+      if (!idMatched) continue;
+      if (status !== "ACTIVE") {
+        return { success: false, valid: false, message: "บัญชีผู้ใช้งานนี้ถูกระงับสิทธิ์ชั่วคราว" };
+      }
+      if (storedHash.length === 64 && constantTimeEqualsGas(passHash, storedHash)) {
+        var nowIso = new Date().toISOString();
+        try { roleSheet.getRange(i + 2, 9).setValue(nowIso); } catch (eLogin) {}
         var tok = issueSignedSessionToken({
           userId: uid,
-          displayName: String(rows[i][1] || uid),
-          role: String(rows[i][4] || "DRIVER").toUpperCase()
+          displayName: dName,
+          role: rowRole
         }, 43200);
         return {
           success: true,
@@ -2641,13 +2721,19 @@ function authenticateAndIssueToken(payload, vaultSs) {
           role: tok.role,
           sessionToken: tok.token,
           expiresAtMs: tok.expiresAtMs,
-          user: { userId: tok.userId, displayName: tok.displayName, role: tok.role }
+          user: {
+            userId: tok.userId,
+            username: uname || uid.toLowerCase(),
+            displayName: tok.displayName,
+            role: tok.role,
+            department: dept
+          }
         };
       }
     }
   }
 
-  return { success: false, valid: false, message: "รหัสผ่านหรือสิทธิ์ผู้ใช้งานไม่ถูกต้อง" };
+  return { success: false, valid: false, message: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" };
 }
 
 // ============================================================================
@@ -2837,28 +2923,88 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
   }
 
   // 0.2 RBAC Management (Strictly ADMIN with Signed HMAC Token!)
-  if (action === "RBAC_SAVE_PERMISSIONS" || action === "RBAC_UPSERT_USER_ROLE") {
+  if (action === "RBAC_SAVE_PERMISSIONS" || action === "RBAC_UPSERT_USER_ROLE" || action === "RBAC_DELETE_USER_ROLE") {
     var authAdmin = verifySessionAndRole(token, ["ADMIN"], null, vaultSs);
     if (!authAdmin.ok) return { success: false, status: authAdmin.status, message: authAdmin.error };
 
+    if (action === "RBAC_DELETE_USER_ROLE") {
+      var delUid = String(payload.userId || (payload.userRole && payload.userRole.userId) || "").trim().toUpperCase();
+      if (!delUid || delUid === "ADM-001") {
+        return { success: false, status: 400, message: "ไม่สามารถลบบัญชีผู้ดูแลระบบหลัก (ADM-001) ได้" };
+      }
+      var delSheet = vaultSs.getSheetByName("User_Roles");
+      if (delSheet && delSheet.getLastRow() > 1) {
+        var delIds = delSheet.getRange(2, 1, delSheet.getLastRow() - 1, 1).getValues();
+        for (var di = delIds.length - 1; di >= 0; di--) {
+          if (String(delIds[di][0] || "").trim().toUpperCase() === delUid) {
+            delSheet.deleteRow(di + 2);
+          }
+        }
+      }
+      return { success: true, deletedUserId: delUid, updatedBy: authAdmin.user.displayName };
+    }
+
     if (action === "RBAC_UPSERT_USER_ROLE") {
-      var uSheet = vaultSs.getSheetByName("User_Roles");
+      var uSheet = vaultSs.getSheetByName("User_Roles") || vaultSs.insertSheet("User_Roles");
+      ensureColumnsMatch(uSheet, PDPA_VAULT_SHEETS_SCHEMA.User_Roles.headers, "#1E1B4B");
       var u = payload.userRole || {};
-      var passSha = u.plainPasscode ? sha256HexGas(u.plainPasscode) : "UNCHANGED";
-      uSheet.appendRow([
-        String(u.userId || "").toUpperCase(),
-        u.displayName || "",
-        String(u.phoneOrEmail || "").replace(/[^0-9]/g, ""),
-        u.email || "",
-        String(u.role || "DRIVER").toUpperCase(),
-        passSha,
-        u.status || "ACTIVE",
+      var targetUid = String(u.userId || "").trim().toUpperCase();
+      if (!targetUid) return { success: false, status: 400, message: "กรุณาระบุรหัสผู้ใช้งาน (User_ID)" };
+
+      var incomingSha = "";
+      if (u.plainPasscode && String(u.plainPasscode).trim()) {
+        incomingSha = sha256HexGas(String(u.plainPasscode).trim());
+      } else if (u.passcodeSha256 && String(u.passcodeSha256).trim().length === 64) {
+        incomingSha = String(u.passcodeSha256).trim().toLowerCase();
+      }
+
+      var phoneClean = formatStandardThaiPhoneText(u.phoneNormalized || u.phoneOrEmail || "");
+      var emailClean = String(u.email || (String(u.phoneOrEmail || "").indexOf("@") > -1 ? u.phoneOrEmail : "")).trim().toLowerCase();
+      var roleClean = targetUid === "ADM-001" ? "ADMIN" : String(u.role || "SUPERVISOR").trim().toUpperCase();
+      var statusClean = targetUid === "ADM-001" ? "ACTIVE" : (String(u.status || "ACTIVE").trim().toUpperCase() === "SUSPENDED" ? "SUSPENDED" : "ACTIVE");
+      var unameClean = String(u.username || targetUid.toLowerCase()).trim().toLowerCase();
+      var deptClean = String(u.department || (roleClean === "ADMIN" ? "ผู้ดูแลระบบ / ช่วยติดตามงาน" : "ทีมติดตามงาน TSM")).trim();
+      var nowIsoUpsert = new Date().toISOString();
+
+      var matchedRowIdx = -1;
+      var prevHash = "";
+      var prevLastLogin = "";
+      if (uSheet.getLastRow() > 1) {
+        var existingRows = uSheet.getRange(2, 1, uSheet.getLastRow() - 1, 13).getValues();
+        for (var ui = 0; ui < existingRows.length; ui++) {
+          if (String(existingRows[ui][0] || "").trim().toUpperCase() === targetUid) {
+            matchedRowIdx = ui + 2;
+            prevHash = String(existingRows[ui][5] || "").trim();
+            prevLastLogin = String(existingRows[ui][8] || "").trim();
+            break;
+          }
+        }
+      }
+
+      var finalPassSha = incomingSha || prevHash || "UNCHANGED";
+      var rowValues = [
+        targetUid,
+        String(u.displayName || targetUid).trim(),
+        phoneClean,
+        emailClean,
+        roleClean,
+        finalPassSha,
+        statusClean,
         u.allowedPlates || "*",
-        "",
+        prevLastLogin,
         authAdmin.user.displayName,
-        new Date().toISOString()
-      ]);
-      return { success: true, updatedBy: authAdmin.user.displayName };
+        nowIsoUpsert,
+        unameClean,
+        deptClean
+      ];
+
+      if (matchedRowIdx > 0) {
+        uSheet.getRange(matchedRowIdx, 1, 1, 13).setValues([rowValues]);
+      } else {
+        uSheet.appendRow(rowValues);
+      }
+      uSheet.getRange(2, 3, Math.max(1, uSheet.getLastRow() - 1), 1).setNumberFormat("@");
+      return { success: true, userId: targetUid, updatedBy: authAdmin.user.displayName };
     }
 
     var pSheet = vaultSs.getSheetByName("Role_Permissions");

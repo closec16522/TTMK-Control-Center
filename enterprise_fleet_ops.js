@@ -3838,21 +3838,516 @@
       }
     },
 
+    getGasEndpointUrl() {
+      return (window.CONFIG && (CONFIG.GAS_URL || CONFIG.GAS_ALCOHOL_URL)) ||
+        'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
+    },
+
+    async pullUserRolesFromGas(showToast = false) {
+      if (!window.TTMK_GUARD || !navigator.onLine) return false;
+      try {
+        const res = await fetch(`${this.getGasEndpointUrl()}?action=listUserRoles&t=${Date.now()}`, { cache: 'no-store' });
+        const j = await res.json();
+        if (j && j.success && Array.isArray(j.users) && j.users.length > 0) {
+          window.TTMK_GUARD.syncRemoteUserRoles(j.users);
+          renderRbacPermissionsTab();
+          if (showToast && window.Swal) {
+            Swal.fire({ icon: 'success', title: `ซิงก์ข้อมูลบัญชีผู้ใช้จาก Cloud (${j.users.length} บัญชี)`, timer: 1600, showConfirmButton: false });
+          }
+          return true;
+        }
+      } catch (_) {}
+      if (showToast && window.Swal) {
+        Swal.fire({ icon: 'info', title: 'ใช้งานฐานข้อมูลบัญชีในเครื่อง (Local Vault)', text: 'เมื่ออัปเดต GAS ล่าสุดแล้ว ระบบจะซิงก์บัญชีข้ามเครื่องอัตโนมัติ', timer: 2000, showConfirmButton: false });
+      }
+      return false;
+    },
+
+    async syncUserRoleMutationToGas(actionName, userRecord) {
+      if (!window.TTMK_GUARD || !navigator.onLine) return false;
+      const sess = window.TTMK_GUARD.getActiveSession();
+      if (!sess || !sess.token) return false;
+      try {
+        const safePayload = userRecord ? {
+          userId: userRecord.userId,
+          username: userRecord.username,
+          displayName: userRecord.displayName,
+          phoneOrEmail: userRecord.phoneOrEmail,
+          phoneNormalized: userRecord.phoneNormalized,
+          email: userRecord.email,
+          role: userRecord.role,
+          department: userRecord.department,
+          status: userRecord.status,
+          passcodeSha256: userRecord.passcodeSha256 || ''
+        } : {};
+        const res = await fetch(this.getGasEndpointUrl(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: actionName,
+            sessionToken: sess.token,
+            userRole: safePayload,
+            userId: safePayload.userId
+          })
+        });
+        const j = await res.json();
+        return Boolean(j && j.success);
+      } catch (_) {
+        return false;
+      }
+    },
+
+    generateRandomPasscodeToInput(inputId) {
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      const digits = Math.floor(1000 + Math.random() * 9000);
+      const suffix = ['A', 'B', 'K', 'M', 'S', 'T'][Math.floor(Math.random() * 6)];
+      el.value = `Ttmk@${digits}${suffix}`;
+      el.type = 'text';
+    },
+
+    togglePasscodeVisibility(inputId) {
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      el.type = el.type === 'password' ? 'text' : 'password';
+    },
+
+    onQuickInlineRoleChanged() {
+      if (!window.TTMK_GUARD) return;
+      const roleEl = document.getElementById('rbacNewRole');
+      const uidEl = document.getElementById('rbacNewUid');
+      const deptEl = document.getElementById('rbacNewDept');
+      if (!roleEl || !uidEl) return;
+      const r = roleEl.value || 'ADMIN';
+      const curVal = (uidEl.value || '').trim();
+      if (!curVal || /^(ADM|SUP|DRV)-\d{3}$/i.test(curVal)) {
+        uidEl.value = window.TTMK_GUARD.generateNextRoleUserId(r, window.TTMK_GUARD.getUserRolesDirectory());
+      }
+      if (deptEl && !deptEl.dataset.userEdited) {
+        deptEl.value = r === 'ADMIN'
+          ? 'ผู้ดูแลระบบ / ช่วยติดตามงานศูนย์ควบคุม'
+          : (r === 'SUPERVISOR' ? 'หัวหน้างาน TSM / ติดตามผลตรวจรายวัน' : 'พนักงานขับรถ');
+      }
+    },
+
     saveUserRoleFromForm() {
       if (!window.TTMK_GUARD) return;
       const sess = window.TTMK_GUARD.getActiveSession();
       try {
-        const userId = document.getElementById('rbacNewUid')?.value || '';
-        const displayName = document.getElementById('rbacNewName')?.value || '';
-        const phoneOrEmail = document.getElementById('rbacNewPhone')?.value || '';
-        const role = document.getElementById('rbacNewRole')?.value || 'DRIVER';
+        const userId = (document.getElementById('rbacNewUid')?.value || '').trim();
+        const username = (document.getElementById('rbacNewUsername')?.value || '').trim();
+        const displayName = (document.getElementById('rbacNewName')?.value || '').trim();
+        const phoneOrEmail = (document.getElementById('rbacNewPhone')?.value || '').trim();
+        const department = (document.getElementById('rbacNewDept')?.value || '').trim();
+        const plainPasscode = (document.getElementById('rbacNewPasscode')?.value || '').trim();
+        const role = document.getElementById('rbacNewRole')?.value || 'ADMIN';
         const status = document.getElementById('rbacNewStatus')?.value || 'ACTIVE';
-        window.TTMK_GUARD.upsertUserRole({ userId, displayName, phoneOrEmail, role, status, updatedBy: sess.displayName }, sess.role);
+
+        const existing = window.TTMK_GUARD.getUserRolesDirectory().find(
+          (u) => String(u.userId || '').toUpperCase() === userId.toUpperCase()
+        );
+        const list = window.TTMK_GUARD.upsertUserRole({
+          userId,
+          username,
+          displayName,
+          phoneOrEmail,
+          department,
+          plainPasscode,
+          requirePasscode: !existing,
+          role,
+          status,
+          updatedBy: sess.displayName
+        }, sess.role);
+        const saved = list.find((u) => String(u.userId).toUpperCase() === (userId || '').toUpperCase()) || list[list.length - 1];
+        this.syncUserRoleMutationToGas('RBAC_UPSERT_USER_ROLE', saved);
         renderRbacPermissionsTab();
-        if (window.Swal) Swal.fire({ icon: 'success', title: 'บันทึกสิทธิ์ผู้ใช้งานลง User_Roles สำเร็จ!', timer: 1600, showConfirmButton: false });
+        this.showSavedAccountSummaryDialog(saved, plainPasscode);
       } catch (err) {
-        if (window.Swal) Swal.fire({ icon: 'error', title: 'บันทึกไม่สำเร็จ', text: err.message });
+        if (window.Swal) Swal.fire({ icon: 'error', title: 'บันทึกบัญชีผู้ใช้งานไม่สำเร็จ', text: err.message });
       }
+    },
+
+    async openUserAccountEditorModal(editUserId = '') {
+      if (!window.Swal || !window.TTMK_GUARD) return;
+      const g = window.TTMK_GUARD;
+      const sess = g.getActiveSession();
+      if (String(sess.role).toUpperCase() !== 'ADMIN') {
+        Swal.fire({ icon: 'error', title: 'เฉพาะ ADMIN เท่านั้น', text: 'กรุณาเข้าสู่ระบบด้วยบัญชี ADMIN เพื่อจัดการบัญชีผู้ใช้งาน' });
+        return;
+      }
+      const users = g.getUserRolesDirectory();
+      const target = editUserId
+        ? users.find((u) => String(u.userId || '').toUpperCase() === String(editUserId).toUpperCase())
+        : null;
+      const isEdit = Boolean(target);
+      const initRole = target ? target.role : 'ADMIN';
+      const suggestedUid = target ? target.userId : g.generateNextRoleUserId(initRole, users);
+      const initDept = target ? (target.department || '') : 'ผู้ดูแลระบบ / ช่วยติดตามงานศูนย์ควบคุม';
+      const isOwner = target && String(target.userId).toUpperCase() === 'ADM-001';
+
+      const { isConfirmed, value: formVal } = await Swal.fire({
+        title: isEdit
+          ? `✏️ แก้ไขบัญชี User Login (${esc(target.userId)})`
+          : '➕ เพิ่มบัญชี User Login สำหรับ Admin / ทีมช่วยติดตามงาน',
+        width: 600,
+        html: `
+          <div class="text-left text-xs space-y-3 pt-1">
+            <div class="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-900 dark:text-indigo-200 leading-relaxed">
+              🔒 <b>มาตรฐานความปลอดภัย PDPA:</b> รหัสผ่านจะถูกแปลงเป็นค่าแฮช <code>SHA-256</code> ทันทีโดยไม่เก็บรหัสผ่านจริงแบบ Plaintext ลงเครื่องหรือ Google Sheets
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-extrabold mb-1">บทบาทและระดับสิทธิ์ (Role) *</label>
+                <select id="uModalRole" ${isOwner ? 'disabled' : ''}
+                        onchange="const uEl=document.getElementById('uModalUid'); if(!${isEdit} && uEl){ uEl.value = window.TTMK_GUARD.generateNextRoleUserId(this.value, window.TTMK_GUARD.getUserRolesDirectory()); }"
+                        class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-extrabold">
+                  <option value="ADMIN" ${initRole === 'ADMIN' ? 'selected' : ''}>👑 ADMIN — ผู้ดูแลระบบ / ช่วยติดตามงานเต็มระบบ</option>
+                  <option value="SUPERVISOR" ${initRole === 'SUPERVISOR' ? 'selected' : ''}>🛡️ SUPERVISOR — หัวหน้างาน TSM / ติดตามผลตรวจ</option>
+                  <option value="DRIVER" ${initRole === 'DRIVER' ? 'selected' : ''}>🚛 DRIVER — พนักงานขับรถ</option>
+                </select>
+              </div>
+              <div>
+                <label class="block font-extrabold mb-1">รหัสผู้ใช้งาน (User ID) *</label>
+                <input id="uModalUid" value="${esc(suggestedUid)}" ${isEdit ? 'readonly' : ''}
+                       class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 ${isEdit ? 'bg-slate-100 dark:bg-slate-900' : 'bg-white dark:bg-slate-800'} font-mono font-extrabold">
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-extrabold mb-1">ชื่อผู้ใช้สำหรับ Login (Username) *</label>
+                <input id="uModalUsername" value="${esc(target ? (target.username || target.userId.toLowerCase()) : '')}"
+                       placeholder="เช่น admin_nid, tsm02, track01"
+                       class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
+              </div>
+              <div>
+                <label class="block font-extrabold mb-1">ชื่อ-นามสกุลผู้ใช้งาน *</label>
+                <input id="uModalDisplayName" value="${esc(target ? target.displayName : '')}"
+                       placeholder="เช่น คุณนิตยา (ทีมติดตามงาน)"
+                       class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="font-extrabold">รหัสผ่านเข้าสู่ระบบ (Password) ${isEdit ? '<span class="text-slate-400 font-normal">(เว้นว่างหากใช้รหัสเดิม)</span>' : '*'}</label>
+                <button type="button" onclick="window.TTMKEnterpriseOps.generateRandomPasscodeToInput('uModalPasscode')"
+                        class="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-300 font-extrabold hover:bg-amber-500/30">
+                  🎲 สุ่มรหัสปลอดภัย
+                </button>
+              </div>
+              <div class="flex gap-1.5">
+                <input id="uModalPasscode" type="password" autocomplete="new-password"
+                       placeholder="${isEdit ? 'กรอกเฉพาะเมื่อต้องการตั้งรหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)' : 'กำหนดรหัสผ่านอย่างน้อย 4 ตัวอักษร เช่น Ttmk@2026'}"
+                       class="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
+                <button type="button" onclick="window.TTMKEnterpriseOps.togglePasscodeVisibility('uModalPasscode')"
+                        class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 font-extrabold" title="แสดง/ซ่อนรหัสผ่าน">👁️</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-extrabold mb-1">เบอร์โทรศัพท์ 10 หลัก หรือ อีเมล (ใช้ Login ได้)</label>
+                <input id="uModalPhoneEmail" value="${esc(target && target.phoneOrEmail !== '-' ? target.phoneOrEmail : '')}"
+                       placeholder="เช่น 0891234567 หรือ staff@ttmk.co.th"
+                       class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+              </div>
+              <div>
+                <label class="block font-extrabold mb-1">ตำแหน่ง / หน้าที่ช่วยติดตามงาน</label>
+                <input id="uModalDept" value="${esc(initDept)}"
+                       placeholder="เช่น ช่วยติดตามตรวจแอลกอฮอล์ & ตรวจรถรายวัน"
+                       class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+              </div>
+            </div>
+
+            <div>
+              <label class="block font-extrabold mb-1">สถานะบัญชีผู้ใช้งาน</label>
+              <select id="uModalStatus" ${isOwner ? 'disabled' : ''}
+                      class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
+                <option value="ACTIVE" ${(!target || target.status === 'ACTIVE') ? 'selected' : ''}>✅ ACTIVE — เปิดให้ Login เข้าใช้งานปกติ</option>
+                <option value="SUSPENDED" ${(target && target.status === 'SUSPENDED') ? 'selected' : ''}>⛔ SUSPENDED — ระงับการ Login ชั่วคราว</option>
+              </select>
+            </div>
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#4F46E5',
+        confirmButtonText: isEdit ? '💾 บันทึกการแก้ไขบัญชี' : '➕ สร้างบัญชี User Login',
+        cancelButtonText: 'ยกเลิก',
+        preConfirm: () => {
+          try {
+            const role = document.getElementById('uModalRole')?.value || initRole;
+            const userId = (document.getElementById('uModalUid')?.value || '').trim();
+            const username = (document.getElementById('uModalUsername')?.value || '').trim();
+            const displayName = (document.getElementById('uModalDisplayName')?.value || '').trim();
+            const plainPasscode = (document.getElementById('uModalPasscode')?.value || '').trim();
+            const phoneOrEmail = (document.getElementById('uModalPhoneEmail')?.value || '').trim();
+            const department = (document.getElementById('uModalDept')?.value || '').trim();
+            const status = document.getElementById('uModalStatus')?.value || 'ACTIVE';
+            const updatedList = g.upsertUserRole({
+              userId,
+              username,
+              displayName,
+              phoneOrEmail,
+              department,
+              plainPasscode,
+              requirePasscode: !isEdit,
+              role,
+              status,
+              updatedBy: sess.displayName
+            }, sess.role);
+            const saved = updatedList.find((u) => String(u.userId).toUpperCase() === userId.toUpperCase()) || updatedList[updatedList.length - 1];
+            return { saved, plainPasscode };
+          } catch (e) {
+            Swal.showValidationMessage(e.message);
+            return false;
+          }
+        }
+      });
+
+      if (!isConfirmed || !formVal || !formVal.saved) return;
+      this.syncUserRoleMutationToGas('RBAC_UPSERT_USER_ROLE', formVal.saved);
+      renderRbacPermissionsTab();
+      this.showSavedAccountSummaryDialog(formVal.saved, formVal.plainPasscode);
+    },
+
+    async showSavedAccountSummaryDialog(savedUser, plainPassHint = '') {
+      if (!window.Swal || !savedUser) return;
+      const loginUrl = 'https://closec16522.github.io/TTMK-Control-Center/';
+      await Swal.fire({
+        icon: 'success',
+        title: `บันทึกบัญชี ${esc(savedUser.displayName)} สำเร็จ!`,
+        html: `
+          <div class="text-left text-xs space-y-2.5">
+            <div class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 space-y-1 font-mono">
+              <div>🔗 ลิงก์ระบบ: <b>${loginUrl}</b></div>
+              <div>👤 ชื่อ-นามสกุล: <b>${esc(savedUser.displayName)}</b> (${esc(savedUser.role)})</div>
+              <div>🆔 Username / รหัสผู้ใช้: <b class="text-indigo-600 dark:text-sky-400">${esc(savedUser.username)}</b> หรือ <b>${esc(savedUser.userId)}</b></div>
+              ${savedUser.phoneNormalized ? `<div>📱 เบอร์โทรที่ใช้ Login ได้: <b>${esc(savedUser.phoneNormalized)}</b></div>` : ''}
+              <div>🔑 รหัสผ่าน: <b>${plainPassHint ? esc(plainPassHint) : '(ใช้รหัสผ่านที่ตั้งไว้ • เก็บแบบ SHA-256)'}</b></div>
+            </div>
+            <div class="flex gap-2 flex-wrap">
+              <button type="button" onclick="window.TTMKEnterpriseOps.copyUserLoginCard('${esc(savedUser.userId)}', '${esc(plainPassHint)}')"
+                      class="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold">
+                📋 คัดลอกข้อมูล Login ส่งให้ทีมงาน
+              </button>
+              <button type="button" onclick="Swal.close(); window.TTMKEnterpriseOps.openStaffUserLoginModal('${esc(savedUser.username || savedUser.userId)}');"
+                      class="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold">
+                🔐 ทดสอบ Login บัญชีนี้
+              </button>
+            </div>
+          </div>
+        `,
+        confirmButtonText: 'เรียบร้อย'
+      });
+    },
+
+    async copyUserLoginCard(userId, plainPassHint = '') {
+      if (!window.TTMK_GUARD) return;
+      const u = window.TTMK_GUARD.getUserRolesDirectory().find(
+        (x) => String(x.userId || '').toUpperCase() === String(userId || '').toUpperCase()
+      );
+      if (!u) return;
+      const text = [
+        '🛡️ ข้อมูลเข้าสู่ระบบศูนย์ควบคุม TTMK Control Center (ทีมติดตามงาน)',
+        '🔗 เว็บไซต์: https://closec16522.github.io/TTMK-Control-Center/',
+        `👤 ผู้ใช้งาน: ${u.displayName} (สิทธิ์: ${u.role})`,
+        `🆔 Username สำหรับ Login: ${u.username || u.userId}`,
+        `🏷️ รหัสผู้ใช้: ${u.userId}${u.phoneNormalized ? ' | เบอร์โทร: ' + u.phoneNormalized : ''}`,
+        `🔑 รหัสผ่าน: ${plainPassHint || '(ตามที่ผู้ดูแลระบบกำหนดให้)'}`,
+        '📌 วิธีเข้าใช้งาน: กดปุ่ม "🔐 Login ผู้ดูแล" มุมขวาบน แล้วกรอก Username และรหัสผ่าน'
+      ].join('\n');
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        }
+        if (window.Swal) {
+          Swal.fire({ icon: 'success', title: 'คัดลอกบัตรข้อมูล Login แล้ว!', text: 'สามารถวางส่งใน LINE ให้ทีมงานเข้าช่วยติดตามงานได้ทันที', timer: 1800, showConfirmButton: false });
+        }
+      } catch (_) {}
+    },
+
+    toggleUserAccountStatus(userId) {
+      if (!window.TTMK_GUARD) return;
+      const sess = window.TTMK_GUARD.getActiveSession();
+      try {
+        const users = window.TTMK_GUARD.getUserRolesDirectory();
+        const target = users.find((u) => String(u.userId || '').toUpperCase() === String(userId || '').toUpperCase());
+        if (!target) return;
+        const nextStatus = target.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+        const updated = window.TTMK_GUARD.setUserRoleStatus(userId, nextStatus, sess.role);
+        this.syncUserRoleMutationToGas('RBAC_UPSERT_USER_ROLE', updated);
+        renderRbacPermissionsTab();
+      } catch (err) {
+        if (window.Swal) Swal.fire({ icon: 'error', title: 'เปลี่ยนสถานะไม่สำเร็จ', text: err.message });
+      }
+    },
+
+    async removeUserAccount(userId) {
+      if (!window.TTMK_GUARD || !window.Swal) return;
+      const sess = window.TTMK_GUARD.getActiveSession();
+      const target = window.TTMK_GUARD.getUserRolesDirectory().find(
+        (u) => String(u.userId || '').toUpperCase() === String(userId || '').toUpperCase()
+      );
+      if (!target) return;
+      const { isConfirmed } = await Swal.fire({
+        icon: 'warning',
+        title: `ยืนยันลบบัญชี ${target.displayName} (${target.userId})?`,
+        text: 'บัญชีนี้จะไม่สามารถ Login เข้าสู่ระบบศูนย์ควบคุมได้อีก',
+        showCancelButton: true,
+        confirmButtonColor: '#E11D48',
+        confirmButtonText: '🗑️ ยืนยันลบบัญชี',
+        cancelButtonText: 'ยกเลิก'
+      });
+      if (!isConfirmed) return;
+      try {
+        window.TTMK_GUARD.deleteUserRole(userId, sess.role);
+        this.syncUserRoleMutationToGas('RBAC_DELETE_USER_ROLE', target);
+        renderRbacPermissionsTab();
+        Swal.fire({ icon: 'success', title: 'ลบบัญชีผู้ใช้งานเรียบร้อย', timer: 1400, showConfirmButton: false });
+      } catch (err) {
+        Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: err.message });
+      }
+    },
+
+    async openStaffUserLoginModal(prefillIdentifier = '') {
+      if (!window.Swal || !window.TTMK_GUARD) return;
+      const g = window.TTMK_GUARD;
+      const cur = g.getActiveSession();
+      const staffAccounts = g.getUserRolesDirectory().filter(
+        (u) => u.status === 'ACTIVE' && (u.role === 'ADMIN' || u.role === 'SUPERVISOR')
+      );
+
+      const { isConfirmed, value: loginResult } = await Swal.fire({
+        title: '🔐 เข้าสู่ระบบผู้ดูแล & ทีมช่วยติดตามงาน',
+        width: 520,
+        html: `
+          <div class="text-left text-xs space-y-3 pt-1">
+            <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center justify-between gap-2">
+              <div>ผู้ใช้งานปัจจุบัน: <b class="text-indigo-600 dark:text-sky-400">${esc(cur.displayName)}</b> (${esc(cur.role)})</div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold ${cur.signed ? 'bg-emerald-500/20 text-emerald-700' : 'bg-blue-500/15 text-blue-700'}">
+                ${cur.signed ? '🔒 GAS TOKEN' : (cur.loginMethod === 'USER_ROLES_AUTH' ? '🔑 USER LOGIN' : '⚡ PREVIEW')}
+              </span>
+            </div>
+
+            ${staffAccounts.length ? `
+              <div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 mb-1 font-bold">แตะเลือกบัญชีทีมติดตามงานเพื่อกรอกชื่อผู้ใช้อัตโนมัติ:</div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${staffAccounts.slice(0, 8).map((u) => `
+                    <button type="button"
+                            onclick="const el=document.getElementById('staffLoginId'); if(el){ el.value='${esc(u.username || u.userId)}'; document.getElementById('staffLoginPass')?.focus(); }"
+                            class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-500 font-bold text-[11px]">
+                      ${u.role === 'ADMIN' ? '👑' : '🛡️'} ${esc(u.displayName)} <span class="font-mono text-slate-400">(@${esc(u.username || u.userId.toLowerCase())})</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <div>
+              <label class="block font-extrabold mb-1">Username / รหัสผู้ใช้ / เบอร์โทร / อีเมล *</label>
+              <input id="staffLoginId" value="${esc(prefillIdentifier)}"
+                     placeholder="เช่น admin2, ADM-002, 0891234567"
+                     class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold text-sm">
+            </div>
+
+            <div>
+              <label class="block font-extrabold mb-1">รหัสผ่านเข้าสู่ระบบ (Password) *</label>
+              <div class="flex gap-1.5">
+                <input id="staffLoginPass" type="password" autocomplete="current-password"
+                       onkeydown="if(event.key==='Enter'){ Swal.clickConfirm(); }"
+                       placeholder="กรอกรหัสผ่านบัญชีของคุณ"
+                       class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold text-sm">
+                <button type="button" onclick="window.TTMKEnterpriseOps.togglePasscodeVisibility('staffLoginPass')"
+                        class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 font-extrabold">👁️</button>
+              </div>
+            </div>
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#2563EB',
+        confirmButtonText: '🔐 เข้าสู่ระบบติดตามงาน',
+        cancelButtonText: 'ยกเลิก',
+        showLoaderOnConfirm: true,
+        preConfirm: async () => {
+          const identifier = (document.getElementById('staffLoginId')?.value || '').trim();
+          const passcode = (document.getElementById('staffLoginPass')?.value || '').trim();
+          if (!identifier || !passcode) {
+            Swal.showValidationMessage('กรุณากรอกชื่อผู้ใช้ (Username / รหัสผู้ใช้ / เบอร์โทร) และรหัสผ่าน');
+            return false;
+          }
+
+          // 1. Try Unified GAS Backend AUTH_LOGIN_SESSION first (12h Signed HMAC Token)
+          if (navigator.onLine) {
+            try {
+              const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+              const timer = ctrl ? setTimeout(() => ctrl.abort(), 5500) : null;
+              const res = await fetch(this.getGasEndpointUrl(), {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'AUTH_LOGIN_SESSION', userId: identifier, passcode }),
+                signal: ctrl ? ctrl.signal : undefined
+              });
+              if (timer) clearTimeout(timer);
+              const j = await res.json();
+              if (j && j.valid) {
+                const sess = g.setActiveSession({
+                  userId: (j.user && j.user.userId) || identifier.toUpperCase(),
+                  username: (j.user && j.user.username) || identifier.toLowerCase(),
+                  displayName: (j.user && j.user.displayName) || identifier,
+                  role: j.role || 'ADMIN',
+                  department: (j.user && j.user.department) || '',
+                  signed: Boolean(j.sessionToken),
+                  loginMethod: 'GAS_SIGNED_AUTH',
+                  token: j.sessionToken || 'GAS-VERIFIED',
+                  exp: j.expiresAtMs || (Date.now() + 12 * 3600 * 1000)
+                });
+                return { source: 'GAS_SIGNED', session: sess };
+              }
+            } catch (_) {
+              // Fall back cleanly to local SHA-256 User_Roles vault verification
+            }
+          }
+
+          // 2. Local SHA-256 User_Roles Authentication
+          const localAuth = g.authenticateLocalUser({ identifier, passcode });
+          if (localAuth && localAuth.ok) {
+            return { source: 'LOCAL_SHA256', session: localAuth.session };
+          }
+
+          Swal.showValidationMessage((localAuth && localAuth.message) || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+          return false;
+        }
+      });
+
+      if (!isConfirmed || !loginResult || !loginResult.session) return;
+      const activeSess = loginResult.session;
+      updateTopbarRoleUI();
+      renderRbacPermissionsTab();
+      if (typeof renderDailyComplianceCards === 'function') renderDailyComplianceCards();
+
+      // Switch to Overview Dashboard so the logged-in Admin/staff can immediately track daily compliance
+      if (typeof window.switchTab === 'function') {
+        window.switchTab('overview');
+      }
+
+      Swal.fire({
+        icon: 'success',
+        title: `ยินดีต้อนรับ ${activeSess.displayName}!`,
+        text: `เข้าสู่ระบบในสิทธิ์ ${activeSess.role} (${loginResult.source === 'GAS_SIGNED' ? 'GAS Signed HMAC Token 12 ชม.' : 'ยืนยันรหัสผ่าน SHA-256 สำเร็จ'}) — พร้อมติดตามผลตรวจแอลกอฮอล์และตรวจรถประจำวัน`,
+        timer: 2400,
+        showConfirmButton: false
+      });
+    },
+
+    logoutStaffSession() {
+      if (!window.TTMK_GUARD) return;
+      window.TTMK_GUARD.clearActiveSession();
+      updateTopbarRoleUI();
+      renderRbacPermissionsTab();
+      this.openStaffUserLoginModal('');
     },
 
     async openGasSessionSignInModal() {
@@ -3901,28 +4396,46 @@
     async openQuickRoleOrLoginModal() {
       if (!window.Swal || !window.TTMK_GUARD) return;
       const cur = window.TTMK_GUARD.getActiveSession();
+      const isLoggedUser = Boolean(cur.signed || cur.loginMethod === 'USER_ROLES_AUTH' || cur.loginMethod === 'GAS_SIGNED_AUTH');
       await Swal.fire({
-        title: `🛡️ สิทธิ์ปัจจุบัน: ${cur.role} (${cur.displayName})`,
+        title: `🛡️ ผู้ใช้งานปัจจุบัน: ${cur.displayName} (${cur.role})`,
         html: `
           <div class="text-left text-xs space-y-3">
-            <div class="p-3 rounded-xl bg-slate-100 border border-slate-300 space-y-1">
-              <div>สถานะ Token: <b>${cur.signed ? '🔒 GAS Signed HMAC Token Active' : '⚡ Local Role Preview Mode'}</b></div>
-              <div>เวอร์ชัน Bundle ปัจจุบัน: <b>v${window.TTMK_GUARD.CURRENT_VERSION}</b> (OTA Hot-Reload Ready)</div>
+            <div class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 space-y-1">
+              <div>รหัสผู้ใช้: <b class="font-mono">${esc(cur.userId)}</b> ${cur.username ? `(<span class="font-mono">@${esc(cur.username)}</span>)` : ''}</div>
+              <div>สถานะการยืนยันตัวตน: <b>${cur.signed ? '🔒 GAS Signed HMAC Token Active' : (isLoggedUser ? '🔑 เข้าสู่ระบบด้วยรหัสผ่านบัญชีผู้ใช้ (SHA-256)' : '⚡ โหมดผู้ดูแลหลัก / จำลองมุมมอง')}</b></div>
+              <div>เวอร์ชันระบบ: <b>v${window.TTMK_GUARD.CURRENT_VERSION}</b> (OTA Hot-Reload Ready)</div>
             </div>
-            <div class="font-extrabold text-slate-700">ทดสอบสลับมุมมองตามสิทธิ์ RBAC (ซ่อน/ล็อกเมนูอัตโนมัติ):</div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button type="button" onclick="Swal.close(); window.TTMKEnterpriseOps.openStaffUserLoginModal('');"
+                      class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold">
+                🔐 Login สลับบัญชีผู้ดูแล / ทีมติดตามงาน
+              </button>
+              <button type="button" onclick="Swal.close(); if(typeof switchTab==='function') switchTab('user-permissions'); setTimeout(()=>window.TTMKEnterpriseOps.openUserAccountEditorModal(''), 120);"
+                      class="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold">
+                ➕ เพิ่มบัญชี User Login ใหม่ (9.2)
+              </button>
+            </div>
+
+            <div class="font-extrabold text-slate-700 dark:text-slate-300 pt-1">ทดสอบสลับมุมมองตามสิทธิ์ RBAC (ซ่อน/ล็อกเมนูอัตโนมัติ):</div>
             <div class="grid grid-cols-3 gap-2">
               <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('ADMIN'); Swal.close();"
                       class="p-2.5 rounded-xl bg-indigo-600 text-white font-extrabold text-center">👑 ADMIN<br><span class="text-[10px] font-normal">เต็มระบบ</span></button>
               <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('SUPERVISOR'); Swal.close();"
-                      class="p-2.5 rounded-xl bg-sky-600 text-white font-extrabold text-center">🛡️ SUPERVISOR<br><span class="text-[10px] font-normal">TSM / อนุมัติแต้ม</span></button>
+                      class="p-2.5 rounded-xl bg-sky-600 text-white font-extrabold text-center">🛡️ SUPERVISOR<br><span class="text-[10px] font-normal">TSM / ติดตามงาน</span></button>
               <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('DRIVER'); Swal.close();"
                       class="p-2.5 rounded-xl bg-emerald-600 text-white font-extrabold text-center">🚛 DRIVER<br><span class="text-[10px] font-normal">พขร. หน้างาน</span></button>
             </div>
-            <div class="flex gap-2 pt-2 border-t border-slate-200">
+            <div class="flex gap-2 pt-2 border-t border-slate-200 dark:border-slate-700 flex-wrap">
               <button type="button" onclick="Swal.close(); window.TTMKEnterpriseOps.openGasSessionSignInModal();"
-                      class="flex-1 py-2 rounded-xl bg-blue-700 text-white font-extrabold">🔑 รับ GAS Signed Token</button>
+                      class="flex-1 py-2 px-2 rounded-xl bg-slate-700 text-white font-extrabold">🔑 GAS Master Token</button>
               <button type="button" onclick="Swal.close(); window.TTMKEnterpriseOps.simulateOtaBanner();"
-                      class="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 font-extrabold">🚀 ทดสอบแบนเนอร์ OTA</button>
+                      class="flex-1 py-2 px-2 rounded-xl bg-amber-500 text-slate-950 font-extrabold">🚀 ทดสอบ OTA</button>
+              ${isLoggedUser ? `
+                <button type="button" onclick="Swal.close(); window.TTMKEnterpriseOps.logoutStaffSession();"
+                        class="py-2 px-3 rounded-xl bg-rose-600 text-white font-extrabold">🚪 ออกจากระบบ</button>
+              ` : ''}
             </div>
           </div>
         `,
@@ -3944,6 +4457,18 @@
 
   window.TTMKEnterpriseOps = OpsController;
 
+  function computeAvatarInitials(displayName, role) {
+    const clean = String(displayName || '').replace(/[()]/g, ' ').trim();
+    if (!clean || clean.toLowerCase() === 'taweesak.kom') return 'TK';
+    const parts = clean.split(/[\s._-]+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (Array.from(parts[0])[0] + Array.from(parts[1])[0]).toUpperCase();
+    }
+    const chars = Array.from(clean);
+    if (chars.length >= 2) return (chars[0] + chars[1]).toUpperCase();
+    return role === 'ADMIN' ? 'AD' : (role === 'SUPERVISOR' ? 'TS' : 'DR');
+  }
+
   function updateTopbarRoleUI() {
     if (!window.TTMK_GUARD) return;
     const s = window.TTMK_GUARD.getActiveSession();
@@ -3951,13 +4476,18 @@
     const nameEl = document.getElementById('topProfileName');
     const roleEl = document.getElementById('topProfileRoleBadge');
     const initEl = document.getElementById('topProfileInitials');
+    const loginBtnLbl = document.getElementById('topStaffLoginBtnLabel');
+    const isAuth = Boolean(s.signed || s.loginMethod === 'USER_ROLES_AUTH' || s.loginMethod === 'GAS_SIGNED_AUTH');
     if (nameEl) nameEl.textContent = s.displayName;
     if (roleEl) {
       const icon = s.role === 'ADMIN' ? '👑' : s.role === 'SUPERVISOR' ? '🛡️' : '🚛';
-      roleEl.textContent = `${icon} ${s.role} • v${window.TTMK_GUARD.CURRENT_VERSION}`;
+      roleEl.textContent = `${icon} ${s.role}${isAuth ? ' • LOGIN' : ''} • v${window.TTMK_GUARD.CURRENT_VERSION}`;
     }
     if (initEl) {
-      initEl.textContent = s.role === 'ADMIN' ? 'TK' : s.role === 'SUPERVISOR' ? 'TS' : 'DR';
+      initEl.textContent = computeAvatarInitials(s.displayName, s.role);
+    }
+    if (loginBtnLbl) {
+      loginBtnLbl.textContent = isAuth ? 'สลับบัญชี' : 'Login ผู้ดูแล';
     }
   }
 
@@ -4000,23 +4530,27 @@
           </div>
 
           <div class="flex items-center gap-2 flex-wrap text-xs">
-            <span class="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">โหมดจำลองมุมมอง UI (UI Preview):</span>
+            <button type="button" onclick="window.TTMKEnterpriseOps.openStaffUserLoginModal('')"
+                    class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold shadow-sm">
+              🔐 เข้าสู่ระบบด้วยบัญชีผู้ใช้ (User Login)
+            </button>
+            <button type="button" onclick="window.TTMKEnterpriseOps.openUserAccountEditorModal('')"
+                    class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold shadow-sm">
+              ➕ เพิ่มบัญชี Admin / ทีมติดตามงาน
+            </button>
+            <span class="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">จำลองมุมมอง:</span>
             <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('ADMIN')"
-                    class="px-3 py-1.5 rounded-xl font-extrabold ${sess.role === 'ADMIN' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">👑 ADMIN</button>
+                    class="px-2.5 py-1.5 rounded-xl font-extrabold ${sess.role === 'ADMIN' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">👑 ADMIN</button>
             <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('SUPERVISOR')"
-                    class="px-3 py-1.5 rounded-xl font-extrabold ${sess.role === 'SUPERVISOR' ? 'bg-sky-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">🛡️ SUPERVISOR</button>
+                    class="px-2.5 py-1.5 rounded-xl font-extrabold ${sess.role === 'SUPERVISOR' ? 'bg-sky-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">🛡️ SUPERVISOR</button>
             <button type="button" onclick="window.TTMKEnterpriseOps.switchPreviewRole('DRIVER')"
-                    class="px-3 py-1.5 rounded-xl font-extrabold ${sess.role === 'DRIVER' ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">🚛 DRIVER</button>
-            <button type="button" onclick="window.TTMKEnterpriseOps.openGasSessionSignInModal()"
-                    class="px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-extrabold">🔑 GAS Signed Login</button>
-            <button type="button" onclick="window.TTMKEnterpriseOps.simulateOtaBanner()"
-                    class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">🚀 ทดสอบแบนเนอร์อัปเดต OTA</button>
+                    class="px-2.5 py-1.5 rounded-xl font-extrabold ${sess.role === 'DRIVER' ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">🚛 DRIVER</button>
           </div>
         </div>
 
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
           <!-- Role_Permissions Matrix -->
-          <div class="xl:col-span-7 glass-panel p-4 space-y-3 text-xs">
+          <div class="xl:col-span-6 glass-panel p-4 space-y-3 text-xs">
             <h4 class="font-extrabold text-sm text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2">
               🔐 ตารางกำหนดสิทธิ์การเข้าถึงเมนู (ชีต Role_Permissions)
             </h4>
@@ -4058,44 +4592,137 @@
             </div>
           </div>
 
-          <!-- User_Roles Directory & Editor -->
-          <div class="xl:col-span-5 glass-panel p-4 space-y-3 text-xs">
-            <h4 class="font-extrabold text-sm text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2">
-              👥 บัญชีผู้ใช้งานและบทบาท (ชีต User_Roles • Private PDPA Vault)
-            </h4>
-
-            <div class="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
-              <input id="rbacNewUid" placeholder="รหัสผู้ใช้ เช่น SUP-002 *" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
-              <input id="rbacNewName" placeholder="ชื่อ-นามสกุล *" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
-              <input id="rbacNewPhone" placeholder="เบอร์โทร / อีเมล" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
-              <select id="rbacNewRole" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-extrabold">
-                <option value="DRIVER">DRIVER (พขร.)</option>
-                <option value="SUPERVISOR">SUPERVISOR (TSM)</option>
-                <option value="ADMIN">ADMIN</option>
-              </select>
-              <select id="rbacNewStatus" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
-                <option value="ACTIVE">ACTIVE (ใช้งานปกติ)</option>
-                <option value="SUSPENDED">SUSPENDED (ระงับสิทธิ์)</option>
-              </select>
-              <button type="button" onclick="window.TTMKEnterpriseOps.saveUserRoleFromForm()"
-                      class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold">
-                + บันทึกสิทธิ์ผู้ใช้
-              </button>
+          <!-- User_Roles Directory & Login Credential Manager -->
+          <div class="xl:col-span-6 glass-panel p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 dark:border-slate-800 pb-2">
+              <div>
+                <h4 class="font-extrabold text-sm text-slate-900 dark:text-white">
+                  👥 บัญชีผู้ใช้งานและบทบาท + ข้อมูล User Login (ชีต User_Roles)
+                </h4>
+                <p class="text-[11px] text-slate-500">สร้างบัญชีและรหัสผ่านให้ Admin / ผู้ช่วย เข้ามา Login ช่วยติดตามผลตรวจแอลกอฮอล์ & ตรวจรถรายวัน</p>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="window.TTMKEnterpriseOps.pullUserRolesFromGas(true)"
+                        class="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 font-bold text-[11px]" title="ดึงรายการบัญชีจาก Google Sheets Vault">
+                  🔄 ซิงก์บัญชี
+                </button>
+                <button type="button" onclick="window.TTMKEnterpriseOps.openUserAccountEditorModal('')"
+                        class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[11px]">
+                  + สร้างบัญชีป๊อปอัป
+                </button>
+              </div>
             </div>
 
-            <div class="max-h-64 overflow-y-auto space-y-1.5">
-              ${users.map((u) => `
-                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div>
-                    <div class="font-extrabold text-slate-900 dark:text-white">${esc(u.displayName)} <span class="font-mono text-blue-600">(${esc(u.userId)})</span></div>
-                    <div class="text-[11px] text-slate-500">${esc(u.department || '')} • ${esc(u.phoneOrEmail || '')}</div>
-                  </div>
-                  <div class="flex items-center gap-1.5">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold ${u.role === 'ADMIN' ? 'bg-indigo-600 text-white' : u.role === 'SUPERVISOR' ? 'bg-sky-600 text-white' : 'bg-emerald-600 text-white'}">${esc(u.role)}</span>
-                    <span class="px-2 py-0.5 rounded text-[10px] font-mono ${u.status === 'ACTIVE' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-rose-500/15 text-rose-700'}">${esc(u.status)}</span>
-                  </div>
+            <!-- Inline Quick Add User Login Account Form -->
+            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-extrabold text-indigo-700 dark:text-sky-400">➕ เพิ่มข้อมูล User Login ด่วน (Admin / ทีมช่วยติดตามงาน)</span>
+                <span class="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 font-bold">🔒 เก็บรหัสผ่านแบบ SHA-256 เท่านั้น</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select id="rbacNewRole" onchange="window.TTMKEnterpriseOps.onQuickInlineRoleChanged()"
+                        class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-extrabold">
+                  <option value="ADMIN" selected>👑 ADMIN (ช่วยติดตามงานเต็มระบบ)</option>
+                  <option value="SUPERVISOR">🛡️ SUPERVISOR (TSM / ติดตามผลตรวจ)</option>
+                  <option value="DRIVER">🚛 DRIVER (พขร.)</option>
+                </select>
+                <input id="rbacNewUid" value="${esc(g.generateNextRoleUserId('ADMIN', users))}"
+                       placeholder="รหัสผู้ใช้ เช่น ADM-002 *"
+                       class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
+                <input id="rbacNewUsername" placeholder="Username สำหรับ Login เช่น admin2 *"
+                       class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input id="rbacNewName" placeholder="ชื่อ-นามสกุลผู้ใช้งาน *"
+                       class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
+                <div class="flex gap-1">
+                  <input id="rbacNewPasscode" type="password" autocomplete="new-password"
+                         placeholder="ตั้งรหัสผ่าน Login (4+ ตัวอักษร) *"
+                         class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
+                  <button type="button" onclick="window.TTMKEnterpriseOps.togglePasscodeVisibility('rbacNewPasscode')"
+                          class="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 font-bold" title="ดูรหัสผ่าน">👁️</button>
+                  <button type="button" onclick="window.TTMKEnterpriseOps.generateRandomPasscodeToInput('rbacNewPasscode')"
+                          class="px-2 py-1.5 rounded-lg bg-amber-500/25 text-amber-900 dark:text-amber-300 font-extrabold" title="สุ่มรหัสผ่านปลอดภัย">🎲</button>
                 </div>
-              `).join('')}
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input id="rbacNewPhone" placeholder="เบอร์โทร 10 หลัก / อีเมล"
+                       class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+                <input id="rbacNewDept" value="ผู้ดูแลระบบ / ช่วยติดตามงานศูนย์ควบคุม"
+                       oninput="this.dataset.userEdited='1'"
+                       placeholder="ตำแหน่ง / หน้าที่ติดตามงาน"
+                       class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+                <div class="flex gap-1.5">
+                  <select id="rbacNewStatus" class="w-28 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="SUSPENDED">SUSPENDED</option>
+                  </select>
+                  <button type="button" onclick="window.TTMKEnterpriseOps.saveUserRoleFromForm()"
+                          class="flex-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold shadow-sm">
+                    + บันทึก User
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Existing Accounts List -->
+            <div class="max-h-80 overflow-y-auto space-y-2 pr-0.5">
+              ${users.map((u) => {
+                const isOwner = String(u.userId || '').toUpperCase() === 'ADM-001';
+                const isCurrent = String(sess.userId || '').toUpperCase() === String(u.userId || '').toUpperCase();
+                const hasPass = Boolean((u.passcodeSha256 && u.passcodeSha256.length === 64) || u.hasLoginPasscode);
+                const uname = u.username || String(u.userId || '').toLowerCase();
+                const lastLoginTxt = u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'ยังไม่เคย Login';
+                return `
+                  <div class="p-3 rounded-xl ${isCurrent ? 'bg-indigo-500/10 border-indigo-500/50' : 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'} border space-y-2">
+                    <div class="flex items-start justify-between gap-2 flex-wrap">
+                      <div>
+                        <div class="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                          <span>${esc(u.displayName)}</span>
+                          <span class="font-mono text-blue-600 dark:text-sky-400">(${esc(u.userId)})</span>
+                          <span class="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-mono text-[10px]">@${esc(uname)}</span>
+                          ${isCurrent ? '<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">กำลังใช้งาน</span>' : ''}
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                          ${esc(u.department || 'ทีมติดตามงาน')} • ${esc(u.phoneOrEmail || '-')} • เข้าใช้ล่าสุด: ${esc(lastLoginTxt)}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold ${hasPass || isOwner ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'}">
+                          ${hasPass ? '🔑 พร้อม Login' : (isOwner ? '🔒 GAS Master / ตั้งรหัสได้' : '⚠️ รอตั้งรหัสผ่าน')}
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold ${u.role === 'ADMIN' ? 'bg-indigo-600 text-white' : u.role === 'SUPERVISOR' ? 'bg-sky-600 text-white' : 'bg-emerald-600 text-white'}">${esc(u.role)}</span>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold ${u.status === 'ACTIVE' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-rose-500/15 text-rose-700'}">${esc(u.status)}</span>
+                      </div>
+                    </div>
+
+                    <div class="flex items-center justify-end gap-1.5 flex-wrap pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                      <button type="button" onclick="window.TTMKEnterpriseOps.openStaffUserLoginModal('${esc(uname)}')"
+                              class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[11px]">
+                        🔑 Login บัญชีนี้
+                      </button>
+                      <button type="button" onclick="window.TTMKEnterpriseOps.copyUserLoginCard('${esc(u.userId)}')"
+                              class="px-2.5 py-1 rounded-lg bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-600/25 font-extrabold text-[11px]">
+                        📋 คัดลอกข้อมูล Login
+                      </button>
+                      <button type="button" onclick="window.TTMKEnterpriseOps.openUserAccountEditorModal('${esc(u.userId)}')"
+                              class="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 font-extrabold text-[11px]">
+                        ✏️ แก้ไข/ตั้งรหัส
+                      </button>
+                      ${!isOwner ? `
+                        <button type="button" onclick="window.TTMKEnterpriseOps.toggleUserAccountStatus('${esc(u.userId)}')"
+                                class="px-2 py-1 rounded-lg ${u.status === 'ACTIVE' ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300' : 'bg-emerald-500/20 text-emerald-800'} font-bold text-[11px]">
+                          ${u.status === 'ACTIVE' ? '⏸ ระงับ' : '▶ เปิดสิทธิ์'}
+                        </button>
+                        <button type="button" onclick="window.TTMKEnterpriseOps.removeUserAccount('${esc(u.userId)}')"
+                                class="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25 font-bold text-[11px]">
+                          🗑️ ลบ
+                        </button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
             </div>
           </div>
         </div>
@@ -4128,6 +4755,7 @@
       pullRewardsConfigFromGas().then((synced) => {
         if (synced) renderDriverRewardsTab();
       });
+      OpsController.pullUserRolesFromGas(false);
     }, 1100);
 
     if (typeof TAB_TITLES === 'object' && TAB_TITLES) {

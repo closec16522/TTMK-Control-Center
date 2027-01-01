@@ -802,6 +802,82 @@ test('7.6 Bug Report clears fixed Alerts, groups what was fixed, and preserves r
   TTMK_TELEMETRY.clearErrorHistory();
 });
 
+test('7.7 Multi-User Account & SHA-256 Login Credential Management (9.2 User_Roles + Staff/Admin Login)', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const ccHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const entOps = fs.readFileSync(path.join(rootDir, 'enterprise_fleet_ops.js'), 'utf8');
+  const gasCode = fs.readFileSync(path.join(rootDir, 'google_apps_script.gs'), 'utf8');
+
+  // 1. UI & GAS integration hooks exist
+  assert.ok(ccHtml.includes('openStaffUserLoginModal') && ccHtml.includes('topStaffLoginBtnLabel'));
+  assert.ok(
+    entOps.includes('openUserAccountEditorModal') &&
+    entOps.includes('openStaffUserLoginModal') &&
+    entOps.includes('copyUserLoginCard') &&
+    entOps.includes('removeUserAccount')
+  );
+  assert.ok(
+    gasCode.includes('listSanitizedUserRolesFromVault') &&
+    gasCode.includes('RBAC_DELETE_USER_ROLE') &&
+    gasCode.includes('"Username", "Department"')
+  );
+
+  // 2. Create Co-Admin & Tracking Supervisor accounts with plaintext password -> stored strictly as 64-char SHA-256 hash
+  const nextAdmId = TTMK_GUARD.generateNextRoleUserId('ADMIN', TTMK_GUARD.getUserRolesDirectory());
+  assert.ok(/^ADM-\d{3}$/.test(nextAdmId) && nextAdmId !== 'ADM-001');
+
+  TTMK_GUARD.upsertUserRole({
+    userId: 'ADM-002',
+    username: 'admin_helper',
+    displayName: 'คุณนิตยา ช่วยติดตามงาน',
+    phoneOrEmail: '089-123-4567',
+    department: 'ทีม Admin ช่วยติดตามผลตรวจรายวัน',
+    role: 'ADMIN',
+    plainPasscode: 'Track@2027',
+    requirePasscode: true
+  }, 'ADMIN');
+
+  const rawVaultJson = JSON.stringify(TTMK_GUARD.getUserRolesDirectory());
+  assert.ok(!rawVaultJson.includes('Track@2027'), 'Plaintext passcode must NEVER be stored in User_Roles directory');
+  const savedCoAdmin = TTMK_GUARD.getUserRolesDirectory().find((u) => u.userId === 'ADM-002');
+  assert.ok(savedCoAdmin && savedCoAdmin.passcodeSha256.length === 64 && savedCoAdmin.hasLoginPasscode === true);
+  assert.strictEqual(savedCoAdmin.phoneNormalized, '0891234567');
+
+  // 3. Authenticate using Username, User_ID, and 10-digit Phone; reject wrong password
+  const badLogin = TTMK_GUARD.authenticateLocalUser({ identifier: 'admin_helper', passcode: 'WrongPass' });
+  assert.strictEqual(badLogin.ok, false);
+
+  const loginByUsername = TTMK_GUARD.authenticateLocalUser({ identifier: 'admin_helper', passcode: 'Track@2027' });
+  assert.strictEqual(loginByUsername.ok, true);
+  assert.strictEqual(loginByUsername.session.role, 'ADMIN');
+  assert.strictEqual(loginByUsername.session.userId, 'ADM-002');
+
+  const loginByPhone = TTMK_GUARD.authenticateLocalUser({ identifier: '0891234567', passcode: 'Track@2027' });
+  assert.strictEqual(loginByPhone.ok, true);
+
+  // 4. Editing displayName without re-entering password preserves existing SHA-256 login hash
+  TTMK_GUARD.upsertUserRole({
+    userId: 'ADM-002',
+    username: 'admin_helper',
+    displayName: 'คุณนิตยา (Admin ติดตามงาน)',
+    role: 'ADMIN'
+  }, 'ADMIN');
+  assert.strictEqual(TTMK_GUARD.authenticateLocalUser({ identifier: 'ADM-002', passcode: 'Track@2027' }).ok, true);
+
+  // 5. Suspending account blocks login immediately; Primary Owner ADM-001 cannot be suspended or deleted
+  TTMK_GUARD.setUserRoleStatus('ADM-002', 'SUSPENDED', 'ADMIN');
+  const suspendedLogin = TTMK_GUARD.authenticateLocalUser({ identifier: 'admin_helper', passcode: 'Track@2027' });
+  assert.strictEqual(suspendedLogin.ok, false);
+  assert.strictEqual(suspendedLogin.code, 'ACCOUNT_SUSPENDED');
+
+  assert.throws(() => TTMK_GUARD.deleteUserRole('ADM-001', 'ADMIN'), /ADM-001/);
+  assert.throws(() => TTMK_GUARD.setUserRoleStatus('ADM-001', 'SUSPENDED', 'ADMIN'), /ADM-001/);
+
+  // Clean up test user & restore ADM-001 active session
+  TTMK_GUARD.deleteUserRole('ADM-002', 'ADMIN');
+  TTMK_GUARD.clearActiveSession();
+});
+
 (async () => {
   for (const t of testQueue) {
     await t.fn();

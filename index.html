@@ -1082,16 +1082,23 @@
           </div>
         </div>
 
-        <!-- Profile Avatar & Active RBAC Role Switcher -->
+        <!-- Quick Staff / Admin User Login Button & Profile Avatar -->
+        <button type="button" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openStaffUserLoginModal('')"
+                title="เข้าสู่ระบบด้วยบัญชีผู้ดูแล / ทีมช่วยติดตามงาน (User Login)"
+                class="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+          <i class="fa-solid fa-right-to-bracket text-[11px]"></i>
+          <span id="topStaffLoginBtnLabel" class="hidden sm:inline">Login ผู้ดูแล</span>
+        </button>
+
         <button type="button" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openQuickRoleOrLoginModal()"
-                title="คลิกเพื่อตรวจสอบสิทธิ์ Signed Session Token หรือจำลองมุมมองสิทธิ์ RBAC"
+                title="คลิกเพื่อสลับบัญชีผู้ใช้งาน, จัดการ User Login หรือตรวจสอบสิทธิ์ RBAC"
                 class="flex items-center space-x-2 pl-1.5 pr-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 border-l border-slate-200 dark:border-slate-700 transition">
           <div id="topProfileInitials" class="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-700 to-indigo-700 text-white flex items-center justify-center text-xs font-bold shadow">
             TK
           </div>
           <div class="hidden xl:block text-left">
             <span id="topProfileName" class="text-xs font-bold text-slate-800 dark:text-white block leading-tight">Taweesak.kom</span>
-            <span id="topProfileRoleBadge" class="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono font-extrabold block leading-tight">👑 ADMIN • v2.5.0</span>
+            <span id="topProfileRoleBadge" class="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono font-extrabold block leading-tight">👑 ADMIN • v2.5.8</span>
           </div>
         </button>
 
@@ -3314,13 +3321,17 @@
                 <div>• ADMIN_PASSCODE: <b>ตรวจฝั่ง GAS + HMAC-SHA256 Token (TTL 12 ชม.)</b></div>
               </div>
               <div class="flex gap-2 pt-1 flex-wrap">
+                <button type="button" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openStaffUserLoginModal('')"
+                        class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold">
+                  🔐 เข้าสู่ระบบบัญชีผู้ใช้ (Admin / ทีมติดตามงาน)
+                </button>
                 <button type="button" onclick="window.TTMKEnterpriseOps && window.TTMKEnterpriseOps.openGasSessionSignInModal()"
                         class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-extrabold">
                   🔑 ยืนยันสิทธิ์รับ GAS Signed Token
                 </button>
                 <button type="button" onclick="switchTab('user-permissions')"
                         class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold">
-                  🛡️ เปิดหน้าตั้งค่าสิทธิ์ RBAC (9.2)
+                  🛡️ จัดการบัญชี User Login & สิทธิ์ RBAC (9.2)
                 </button>
               </div>
             </div>
