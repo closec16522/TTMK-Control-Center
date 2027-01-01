@@ -801,6 +801,12 @@ window.triggerMobileCamera = async function(targetType) {
     appState.activeCameraStream = stream;
     const video = document.getElementById("liveCameraVideo");
     if (video) {
+      const trackSettings = (stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings)
+        ? stream.getVideoTracks()[0].getSettings()
+        : {};
+      const isFrontCam = (trackSettings.facingMode === 'user') || (!trackSettings.facingMode && appState.cameraFacingMode === 'user');
+      video.style.transform = isFrontCam ? 'scaleX(-1)' : 'none';
+      video.style.webkitTransform = isFrontCam ? 'scaleX(-1)' : 'none';
       video.srcObject = stream;
       video.play();
     }
@@ -1140,7 +1146,7 @@ function saveLocalTicketCache(payload, serverResult) {
 
 function resetMobileForm() {
   document.getElementById("symptomDescription").value = "";
-  document.getElementById("odometer").value = "";
+  document.getElementById("odometer").value = "0";
   document.getElementById("garageName").value = "";
   document.getElementById("mechanicName").value = "";
   document.getElementById("garagePhone").value = "";

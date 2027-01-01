@@ -755,6 +755,16 @@ function switchUser() {
  * จัดการเปลี่ยนหน้า Step (1-5)
  */
 function goToStep(stepNumber) {
+  if (stepNumber === 5) {
+    if (!appState.bp || !appState.bp.photoBase64) {
+      Swal.fire({ icon: "warning", title: "กรุณาถ่ายภาพหน้าจอเครื่องวัดความดันก่อน", confirmButtonColor: "#2563eb" });
+      return;
+    }
+    if (!appState.bpConfirmed) {
+      Swal.fire({ icon: "warning", title: "กรุณากดปุ่ม 'ยืนยันค่าความดันโลหิตและชีพจร' ก่อนไปขั้นตอนถัดไป", confirmButtonColor: "#d97706" });
+      return;
+    }
+  }
   appState.currentStep = stepNumber;
 
   for (let i = 1; i <= 5; i++) {
@@ -1256,9 +1266,18 @@ async function startCamera(facingMode, videoElementId, isAuto = false) {
   try {
     const stream = await getMediaStreamWithFallback(facingMode);
     appState.currentStream = stream;
-    appState.currentFacingMode = facingMode;
+    const track = stream.getVideoTracks()[0];
+    const settings = (track && typeof track.getSettings === "function") ? track.getSettings() : {};
+    const actualIsFront = settings.facingMode
+      ? (settings.facingMode === "user")
+      : (facingMode === "user");
+    appState.currentFacingMode = actualIsFront ? "user" : "environment";
 
     if (videoEl) {
+      // ป้องกันกล้องสลับซ้าย-ขวา: เฉพาะกล้องหน้า ('user') ให้แสดงเป็นกระจกเงา ส่วนกล้องหลัง ('environment') ห้ามกลับด้านเด็ดขาด!
+      videoEl.classList.toggle("camera-mirror", actualIsFront);
+      videoEl.style.transform = actualIsFront ? "scaleX(-1)" : "none";
+      videoEl.style.webkitTransform = actualIsFront ? "scaleX(-1)" : "none";
       videoEl.muted = true;
       videoEl.setAttribute("playsinline", "true");
       videoEl.setAttribute("autoplay", "true");
@@ -1474,15 +1493,41 @@ async function captureFaceSnapshot() {
     }
   }
 
-  canvas.width = videoEl.videoWidth || 640;
-  canvas.height = videoEl.videoHeight || 480;
+  const rawW = videoEl.videoWidth || 640;
+  const rawH = videoEl.videoHeight || 480;
+  const stageEl = videoEl.parentElement;
+  const rect = stageEl && stageEl.getBoundingClientRect ? stageEl.getBoundingClientRect() : null;
+  const stageAspect = (rect && rect.width > 40 && rect.height > 40) ? (rect.width / rect.height) : 0.75;
+  const rawAspect = rawW / rawH;
+
+  let sx = 0;
+  let sy = 0;
+  let sW = rawW;
+  let sH = rawH;
+  if (Math.abs(rawAspect - stageAspect) > 0.02) {
+    if (rawAspect > stageAspect) {
+      sW = Math.round(rawH * stageAspect);
+      sx = Math.round((rawW - sW) / 2);
+    } else {
+      sH = Math.round(rawW / stageAspect);
+      sy = Math.round((rawH - sH) / 2);
+    }
+  }
+
+  const maxDim = 960;
+  const scale = Math.max(sW, sH) > maxDim ? (maxDim / Math.max(sW, sH)) : 1;
+  canvas.width = Math.max(300, Math.round(sW * scale));
+  canvas.height = Math.max(400, Math.round(sH * scale));
   const ctx = canvas.getContext("2d");
 
-  // กลับด้านแนวนอน (Mirror) เพื่อให้ภาพที่บันทึกตรงกับที่เห็นในจอกระจก ไม่หลอกตา
+  // Center-crop ตามสัดส่วนกรอบ 3:4 ที่เห็นบนจอจริง + Mirror เฉพาะกล้องหน้า เพื่อให้ใบหน้าอยู่ตรงตำแหน่งกรอบเป๊ะ 100%
+  const shouldMirror = videoEl.classList.contains("camera-mirror");
   ctx.save();
-  ctx.translate(canvas.width, 0);
-  ctx.scale(-1, 1);
-  ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+  if (shouldMirror) {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(videoEl, sx, sy, sW, sH, 0, 0, canvas.width, canvas.height);
   ctx.restore();
 
   // ตรวจสอบความสว่างภาพ
@@ -2293,6 +2338,50 @@ function evaluateBloodPressure() {
 }
 window.evaluateBloodPressure = evaluateBloodPressure;
 
+function setBpConfirmationLockState(confirmed) {
+  appState.bpConfirmed = Boolean(confirmed);
+  const nextBtn = document.getElementById("btnNextToStep5");
+  const cBadge = document.getElementById("bpConfirmStatusBadge");
+  if (nextBtn) {
+    if (appState.bpConfirmed) {
+      nextBtn.removeAttribute("disabled");
+      nextBtn.disabled = false;
+      nextBtn.className = "w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm transition shadow-lg flex items-center justify-center space-x-2 cursor-pointer active:scale-95";
+    } else {
+      nextBtn.setAttribute("disabled", "true");
+      nextBtn.disabled = true;
+      nextBtn.className = "w-full py-3.5 px-4 bg-slate-300 text-slate-500 font-bold rounded-xl text-sm transition shadow flex items-center justify-center space-x-2 cursor-not-allowed";
+    }
+  }
+  if (cBadge) {
+    if (appState.bpConfirmed && appState.bp) {
+      cBadge.classList.remove("hidden");
+      cBadge.innerHTML = `<i class="fa-solid fa-circle-check mr-1"></i> ยืนยันค่าความดัน ${appState.bp.sys}/${appState.bp.dia} mmHg • ชีพจร ${appState.bp.pulse} bpm เรียบร้อยแล้ว`;
+    } else {
+      cBadge.classList.add("hidden");
+    }
+  }
+}
+
+window.onBpFieldEdited = function () {
+  evaluateBloodPressure();
+  setBpConfirmationLockState(false);
+};
+
+window.confirmBPReading = function () {
+  if (!appState.bp || !appState.bp.photoBase64) {
+    Swal.fire({
+      icon: "warning",
+      title: "กรุณาถ่ายภาพหน้าปัดเครื่องวัดความดันก่อน",
+      text: "ต้องถ่ายภาพสดหน้าจอเครื่องวัดความดันก่อนกดยืนยันค่า",
+      confirmButtonColor: "#d97706"
+    });
+    return;
+  }
+  evaluateBloodPressure();
+  setBpConfirmationLockState(true);
+};
+
 function setBPPreset(sys, dia, pulse) {
   const sysInput = document.getElementById("bpSysInput");
   const diaInput = document.getElementById("bpDiaInput");
@@ -2303,6 +2392,11 @@ function setBPPreset(sys, dia, pulse) {
   if (pulseInput) pulseInput.value = pulse;
 
   evaluateBloodPressure();
+  if (appState.bp && appState.bp.photoBase64) {
+    setBpConfirmationLockState(true);
+  } else {
+    setBpConfirmationLockState(false);
+  }
 
   const Toast = Swal.mixin({
     toast: true,
@@ -2360,13 +2454,8 @@ async function captureBPSnapshot() {
   if (captureBtn) captureBtn.classList.add("hidden");
   if (retakeBtn) retakeBtn.classList.remove("hidden");
 
-  // ปลดล็อกปุ่มถัดไป
-  if (nextBtn) {
-    nextBtn.removeAttribute("disabled");
-    nextBtn.disabled = false;
-    nextBtn.classList.remove("bg-slate-300", "text-slate-500", "cursor-not-allowed");
-    nextBtn.classList.add("bg-blue-600", "hover:bg-blue-700", "text-white", "shadow-md", "cursor-pointer");
-  }
+  // รอให้ผู้ใช้ตรวจสอบตัวเลขและกดปุ่ม "ยืนยันค่าความดันโลหิตและชีพจร" ก่อนปลดล็อกปุ่มถัดไป (เหมือนขั้นตอนเป่าแอลกอฮอล์)
+  setBpConfirmationLockState(false);
 
   // เรียกใช้ Google Gemini 2.5 Flash Vision AI อ่านค่าความดัน SYS / DIA / PULSE
   Swal.fire({

@@ -426,6 +426,77 @@ async function logoutDriverSession() {
 /* ==========================================================================
    3. BOTTOM NAVIGATION & PROFILE SELF-EDITOR / PERSISTENT MASTER SIGNATURE
    ========================================================================== */
+function normMobilePlateKey(raw) {
+  return String(raw || '').replace(/ทะเบียน/g, '').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
+}
+
+function getMergedFleetPlatesForMobile(extraPlate = '') {
+  const deletedSet = new Set();
+  try {
+    const delArr = JSON.parse(localStorage.getItem('TTMK_ERP_DELETED_VEHICLES') || '[]');
+    if (Array.isArray(delArr)) delArr.forEach((k) => deletedSet.add(String(k || '').toUpperCase()));
+  } catch (_) {}
+
+  const seenKeys = new Map();
+  const registerCandidate = (plateStr, fuelHint = '') => {
+    const cleanP = String(plateStr || '').trim();
+    if (!cleanP || cleanP === '-' || /^\d{11,15}$/.test(cleanP.replace(/\s+/g, ''))) return;
+    const k = normMobilePlateKey(cleanP);
+    if (!k || deletedSet.has('PLT:' + k.toUpperCase())) return;
+    const prev = seenKeys.get(k);
+    if (!prev || cleanP.length > prev.plate.length) {
+      seenKeys.set(k, {
+        plate: cleanP,
+        fuel: fuelHint || (prev && prev.fuel) || (cleanP.includes('EV') ? 'EV' : 'ICE')
+      });
+    }
+  };
+
+  if (extraPlate && extraPlate !== '-') registerCandidate(extraPlate);
+
+  try {
+    const erpList = JSON.parse(localStorage.getItem('TTMK_ERP_VEHICLES') || '[]');
+    if (Array.isArray(erpList)) {
+      erpList.forEach((v) => {
+        if (!v || !v.plate) return;
+        if (v.fleetId && deletedSet.has('FID:' + String(v.fleetId).toUpperCase())) return;
+        const full = `${v.plate}${v.province ? ' ' + v.province : ''}`.trim();
+        registerCandidate(full, v.fuelType === 'EV' ? 'EV' : 'ICE');
+      });
+    }
+  } catch (_) {}
+
+  try {
+    const erpOv = JSON.parse(localStorage.getItem('TTMK_ERP_VEHICLES_OVERRIDES') || '{}');
+    Object.values(erpOv || {}).forEach((v) => {
+      if (!v || !v.plate) return;
+      if (v.fleetId && deletedSet.has('FID:' + String(v.fleetId).toUpperCase())) return;
+      const full = `${v.plate}${v.province ? ' ' + v.province : ''}`.trim();
+      registerCandidate(full, v.fuelType === 'EV' ? 'EV' : 'ICE');
+    });
+  } catch (_) {}
+
+  TTMK_FLEET.forEach((f) => registerCandidate(f.plate, f.fuel));
+  return Array.from(seenKeys.values());
+}
+
+async function syncFleetVehiclesFromGasForMobile() {
+  if (!isAppOnline()) return;
+  try {
+    const resp = await fetch(`${TTMK_CONFIG.GAS_ALCOHOL_URL}?action=listFleetVehicles`);
+    if (!resp.ok) return;
+    const json = await resp.json();
+    if (json && Array.isArray(json.vehicles) && json.vehicles.length > 0) {
+      localStorage.setItem('TTMK_ERP_VEHICLES', JSON.stringify(json.vehicles));
+      const regPlateSel = document.getElementById('regPlateSelect');
+      if (regPlateSel) {
+        const merged = getMergedFleetPlatesForMobile();
+        regPlateSel.innerHTML = merged.map((f) => `<option value="${f.plate}">${f.plate} (${f.fuel === 'EV' ? 'EV' : 'ดีเซล'})</option>`).join('');
+      }
+      if (MobileState.driver) renderDriverHeaderAndProfile();
+    }
+  } catch (_) {}
+}
 function switchBottomTab(tabName) {
   if (tabName === 'chat') tabName = 'home';
   MobileState.activeTab = tabName;
@@ -490,24 +561,11 @@ function renderDriverHeaderAndProfile() {
 
   const plateSel = document.getElementById('profVehicleSelect');
   if (plateSel) {
-    const normPlateKey = (s) => String(s || '').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9ก-ฮ]/g, '').toLowerCase();
-    const seenKeys = new Map();
-    const candidates = [...TTMK_FLEET.map((f) => f.plate)];
-    if (drv.vehiclePlate && drv.vehiclePlate !== '-') candidates.unshift(drv.vehiclePlate);
-    candidates.forEach((p) => {
-      const cleanP = String(p || '').trim();
-      if (!cleanP || cleanP === '-' || /^\d{11,15}$/.test(cleanP.replace(/\s+/g, ''))) return;
-      const k = normPlateKey(cleanP);
-      if (!k) return;
-      // Prefer fuller plate string with province (e.g. "72-8297 สระบุรี" over "72-8297")
-      if (!seenKeys.has(k) || cleanP.length > seenKeys.get(k).length) {
-        seenKeys.set(k, cleanP);
-      }
-    });
-    const drvPlateKey = normPlateKey(drv.vehiclePlate);
-    const dedupedPlates = Array.from(seenKeys.values());
-    plateSel.innerHTML = dedupedPlates.map((p) => {
-      const isSelected = p === drv.vehiclePlate || (drvPlateKey && normPlateKey(p) === drvPlateKey);
+    const mergedFleet = getMergedFleetPlatesForMobile(drv.vehiclePlate);
+    const drvPlateKey = normMobilePlateKey(drv.vehiclePlate);
+    plateSel.innerHTML = mergedFleet.map((item) => {
+      const p = item.plate;
+      const isSelected = p === drv.vehiclePlate || (drvPlateKey && normMobilePlateKey(p) === drvPlateKey);
       return `<option value="${p}" ${isSelected ? 'selected' : ''}>${p}</option>`;
     }).join('');
   }
@@ -540,8 +598,13 @@ async function saveDriverSelfEditedProfile() {
     return;
   }
 
-  const fleetInfo = TTMK_FLEET.find((f) => f.plate === newPlate);
+  const mergedFleet = getMergedFleetPlatesForMobile(newPlate);
+  const fleetInfo = mergedFleet.find((f) => normMobilePlateKey(f.plate) === normMobilePlateKey(newPlate)) ||
+                    TTMK_FLEET.find((f) => f.plate === newPlate);
   const drv = MobileState.driver;
+  const oldPlateKey = normMobilePlateKey(drv.vehiclePlate);
+  const newPlateKey = normMobilePlateKey(newPlate);
+
   drv.driverName = newName;
   drv.phone = cleanPhone;
   drv.pin = newPin;
@@ -555,20 +618,49 @@ async function saveDriverSelfEditedProfile() {
   localStorage.setItem('TTMK_ACTIVE_DRIVER_SESSION', JSON.stringify(drv));
   await TTMK_DB.setKV('active_session', drv);
 
-  // Update driversList & ERP shared overrides so next login immediately uses new Phone/PIN/Name
+  // Update driversList & ERP shared overrides (Drivers + Fleet Vehicles 2-way link!)
   const idx = (MobileState.driversList || []).findIndex((x) => String(x.driverId).toUpperCase() === String(drv.driverId).toUpperCase());
   if (idx >= 0) MobileState.driversList[idx] = Object.assign({}, MobileState.driversList[idx], drv);
   await TTMK_DB.setKV('drivers_cache', MobileState.driversList);
 
+  let matchedVehicleForCloud = null;
   try {
     const ov = JSON.parse(localStorage.getItem('TTMK_ERP_DRIVERS_OVERRIDES') || '{}');
-    ov[String(drv.driverId).toUpperCase()] = Object.assign({}, ov[String(drv.driverId).toUpperCase()] || {}, drv);
+    ov[String(drv.driverId).toUpperCase()] = Object.assign({}, ov[String(drv.driverId).toUpperCase()] || {}, drv, { updatedAt: Date.now() });
     localStorage.setItem('TTMK_ERP_DRIVERS_OVERRIDES', JSON.stringify(ov));
+
+    const vehList = JSON.parse(localStorage.getItem('TTMK_ERP_VEHICLES') || '[]');
+    const vehOv = JSON.parse(localStorage.getItem('TTMK_ERP_VEHICLES_OVERRIDES') || '{}');
+    if (Array.isArray(vehList)) {
+      vehList.forEach((v) => {
+        if (!v || !v.plate) return;
+        const vk = normMobilePlateKey(v.plate);
+        const fid = String(v.fleetId || '').toUpperCase();
+        if (oldPlateKey && oldPlateKey !== newPlateKey && vk === oldPlateKey && String(v.driverId || '').toUpperCase() === String(drv.driverId).toUpperCase()) {
+          v.driver = '-';
+          v.driverId = '';
+          if (fid) vehOv[fid] = Object.assign({}, v, { updatedAt: Date.now() });
+        } else if (newPlateKey && vk === newPlateKey) {
+          v.driver = drv.driverName;
+          v.driverId = drv.driverId;
+          matchedVehicleForCloud = v;
+          if (fid) vehOv[fid] = Object.assign({}, v, { updatedAt: Date.now() });
+        }
+      });
+      localStorage.setItem('TTMK_ERP_VEHICLES', JSON.stringify(vehList));
+      localStorage.setItem('TTMK_ERP_VEHICLES_OVERRIDES', JSON.stringify(vehOv));
+    }
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bus = new BroadcastChannel('TTMK_ERP_SYNC_BUS');
+      bus.postMessage({ type: 'MOBILE_SELF_PROFILE_UPDATED', payload: drv, ts: Date.now() });
+      bus.close();
+    }
   } catch (e) {}
 
   renderDriverHeaderAndProfile();
 
-  // Sync updated profile back to Registered_Drivers on Google Sheets in background
+  // Sync updated profile & linked vehicle back to Registered_Drivers & Fleet_Vehicles on Google Sheets
   if (isAppOnline()) {
     fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
       method: 'POST',
@@ -586,6 +678,18 @@ async function saveDriverSelfEditedProfile() {
         masterFaceImageBase64: (drv.masterFaceUrl && drv.masterFaceUrl.startsWith('data:image/jpeg')) ? drv.masterFaceUrl : ''
       })
     }).catch(() => {});
+
+    if (matchedVehicleForCloud) {
+      fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'saveFleetVehicle',
+          previousFleetId: matchedVehicleForCloud.fleetId,
+          vehicle: matchedVehicleForCloud
+        })
+      }).catch(() => {});
+    }
   }
 
   Swal.fire({
@@ -680,11 +784,13 @@ async function updateHomeReadinessCards() {
 document.addEventListener('DOMContentLoaded', async () => {
   applySavedAccessibilityPrefs();
 
-  // Populate Admin Reg Vehicle Dropdown
+  // Populate Admin Reg Vehicle Dropdown from merged ERP + Fleet list
   const regPlateSel = document.getElementById('regPlateSelect');
   if (regPlateSel) {
-    regPlateSel.innerHTML = TTMK_FLEET.map((f) => `<option value="${f.plate}">${f.plate} - ${f.body}</option>`).join('');
+    const merged = getMergedFleetPlatesForMobile();
+    regPlateSel.innerHTML = merged.map((f) => `<option value="${f.plate}">${f.plate} (${f.fuel === 'EV' ? 'EV' : 'ดีเซล'})</option>`).join('');
   }
+  syncFleetVehiclesFromGasForMobile();
 
   // Register PWA Service Worker
   if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {

@@ -6,7 +6,7 @@
  */
 
 const TTMK_CONFIG = {
-  APP_VERSION: '2.5.2',
+  APP_VERSION: '2.5.4',
   COMPANY_NAME: 'หจก. ทั่วไทยขนส่งมงคล',
   COMPANY_SUB: 'TTMK Logistics & TSM Safety Enterprise',
   SPREADSHEET_ID: '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y',
@@ -314,22 +314,56 @@ const TTMK_DB = {
 
 /* ==========================================================================
    CLIENT-SIDE IMAGE COMPRESSION (Max Width <= 1024px, JPEG Quality 0.75)
+   - Center-crops exact visible stage aspect ratio (matching object-fit: cover)
+     so captured Face/Meter NEVER shifts position or zooms out!
+   - Mirrors ONLY front-camera selfie stream (.camera-mirror), NEVER rear camera!
    ========================================================================== */
 function compressVideoFrameToJpeg(videoEl, addWatermarkText = '') {
   const rawW = videoEl.videoWidth || 1280;
   const rawH = videoEl.videoHeight || 960;
-  const maxW = TTMK_CONFIG.MAX_IMAGE_WIDTH;
-  const scale = rawW > maxW ? maxW / rawW : 1;
-  const targetW = Math.round(rawW * scale);
-  const targetH = Math.round(rawH * scale);
+  const stageEl = videoEl && videoEl.parentElement;
+  const rect = stageEl && stageEl.getBoundingClientRect ? stageEl.getBoundingClientRect() : null;
+  const stageAspect = (rect && rect.width > 40 && rect.height > 40)
+    ? (rect.width / rect.height)
+    : (stageEl && stageEl.classList.contains('camera-stage-face') ? 0.75 : (rawW / rawH));
+
+  const rawAspect = rawW / rawH;
+  let sx = 0;
+  let sy = 0;
+  let sW = rawW;
+  let sH = rawH;
+  if (Math.abs(rawAspect - stageAspect) > 0.02) {
+    if (rawAspect > stageAspect) {
+      // Video wider than portrait stage -> crop left/right equally just like CSS object-fit: cover
+      sW = Math.round(rawH * stageAspect);
+      sx = Math.round((rawW - sW) / 2);
+    } else {
+      // Video taller than stage -> crop top/bottom equally
+      sH = Math.round(rawW / stageAspect);
+      sy = Math.round((rawH - sH) / 2);
+    }
+  }
+
+  const maxDim = TTMK_CONFIG.MAX_IMAGE_WIDTH || 1024;
+  const scale = Math.max(sW, sH) > maxDim ? (maxDim / Math.max(sW, sH)) : 1;
+  const targetW = Math.max(240, Math.round(sW * scale));
+  const targetH = Math.max(240, Math.round(sH * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = targetW;
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(videoEl, 0, 0, targetW, targetH);
 
-  // Stamp tamper-proof Enterprise Timestamp Bar at bottom
+  const isMirroredSelfie = Boolean(videoEl && videoEl.classList && videoEl.classList.contains('camera-mirror'));
+  ctx.save();
+  if (isMirroredSelfie) {
+    ctx.translate(targetW, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(videoEl, sx, sy, sW, sH, 0, 0, targetW, targetH);
+  ctx.restore();
+
+  // Stamp tamper-proof Enterprise Timestamp Bar at bottom (always unmirrored & readable!)
   const nowStr = formatThaiDateTime(new Date());
   const plateStr = MobileState.driver ? MobileState.driver.vehiclePlate : '';
   const drvStr = MobileState.driver ? `${MobileState.driver.driverId} ${MobileState.driver.driverName}` : '';

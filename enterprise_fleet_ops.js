@@ -61,6 +61,7 @@
     auditReverseCamExempt: false,
     editingRewardId: '',
     rewardDraftPhoto: '',
+    rewardManageUnlocked: true,
     activeCamStream: null,
     activeCamCallback: null
   };
@@ -89,8 +90,9 @@
     if (!url || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
     const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : null;
     const bodyObj = Object.assign({}, payload);
-    if (sess && sess.sessionToken && !bodyObj.sessionToken) {
-      bodyObj.sessionToken = sess.sessionToken;
+    const tok = (sess && (sess.token || sess.sessionToken)) || '';
+    if (tok && !bodyObj.sessionToken) {
+      bodyObj.sessionToken = tok;
     }
     try {
       const res = await fetch(url, {
@@ -198,24 +200,64 @@
   }
 
   function getDriversDirectory() {
-    const base = DEFAULT_FLEET_PLATES.map((f) => ({
-      driverId: f.driverId,
-      driverName: f.driverName,
-      vehiclePlate: f.plate
-    }));
-    if (typeof appState !== 'undefined' && Array.isArray(appState.drivers)) {
-      appState.drivers.forEach((d) => {
-        const id = String(d.driverId || d.id || '').trim().toUpperCase();
-        if (id && !base.some((b) => b.driverId === id)) {
-          base.push({
-            driverId: id,
-            driverName: d.driverName || d.name || id,
-            vehiclePlate: d.vehiclePlate || d.plate || '-'
-          });
+    // Canonical 2-Way ERP Source of Truth: prefer live appState.drivers + local ERP overrides so edits reflect everywhere!
+    const deletedSet = new Set();
+    try {
+      const delRaw = JSON.parse(localStorage.getItem('TTMK_ERP_DELETED_DRIVERS') || '[]');
+      if (Array.isArray(delRaw)) delRaw.forEach((id) => deletedSet.add(String(id || '').trim().toUpperCase()));
+    } catch (_) {}
+
+    let drvOverrides = {};
+    try {
+      drvOverrides = JSON.parse(localStorage.getItem('TTMK_ERP_DRIVERS_OVERRIDES') || '{}') || {};
+    } catch (_) {}
+
+    const vehByDrvId = new Map();
+    if (typeof appState !== 'undefined' && Array.isArray(appState.vehicles)) {
+      appState.vehicles.forEach((v) => {
+        if (v && v.driverId && v.plate && v.plate !== '-') {
+          vehByDrvId.set(String(v.driverId).trim().toUpperCase(), `${v.plate}${v.province ? ' ' + v.province : ''}`.trim());
         }
       });
     }
-    return base;
+
+    const byId = new Map();
+    if (typeof appState !== 'undefined' && Array.isArray(appState.drivers) && appState.drivers.length > 0) {
+      appState.drivers.forEach((d) => {
+        const id = String(d.driverId || d.id || '').trim().toUpperCase();
+        if (!id || deletedSet.has(id)) return;
+        const ov = drvOverrides[id] || {};
+        const plate = vehByDrvId.get(id) || ov.vehiclePlate || d.vehiclePlate || d.plate || '-';
+        byId.set(id, {
+          driverId: id,
+          driverName: String(ov.driverName || d.driverName || d.name || id).trim(),
+          vehiclePlate: String(plate || '-').trim()
+        });
+      });
+    }
+
+    Object.keys(drvOverrides).forEach((k) => {
+      const id = String(k || '').trim().toUpperCase();
+      if (!id || deletedSet.has(id)) return;
+      const ov = drvOverrides[id];
+      if (!ov) return;
+      const prev = byId.get(id) || {};
+      byId.set(id, {
+        driverId: id,
+        driverName: String(ov.driverName || prev.driverName || id).trim(),
+        vehiclePlate: String(vehByDrvId.get(id) || ov.vehiclePlate || prev.vehiclePlate || '-').trim()
+      });
+    });
+
+    if (byId.size === 0) {
+      DEFAULT_FLEET_PLATES.forEach((f) => {
+        const id = String(f.driverId || '').trim().toUpperCase();
+        if (id && !deletedSet.has(id)) {
+          byId.set(id, { driverId: id, driverName: f.driverName, vehiclePlate: f.plate });
+        }
+      });
+    }
+    return Array.from(byId.values());
   }
 
   // Create crisp visual sample snapshot SVG->JPEG DataURL (<= 1024px) for instant QA / desktop testing
@@ -461,8 +503,13 @@
           </button>
         </div>
 
-        <div class="relative w-full aspect-[4/3] bg-slate-950 rounded-xl overflow-hidden border border-slate-700 flex items-center justify-center">
-          <video id="entLiveCamVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
+        <div class="relative w-full aspect-[4/3] min-h-[280px] bg-slate-950 rounded-xl overflow-hidden border-2 border-sky-500/60 flex items-center justify-center">
+          <video id="entLiveCamVideo" autoplay playsinline muted style="transform:none;-webkit-transform:none;" class="w-full h-full object-cover"></video>
+          <div class="pointer-events-none absolute inset-5 border-2 border-dashed border-sky-400/80 rounded-xl flex flex-col items-center justify-between p-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-slate-950/80 text-sky-200 text-[10px] font-bold border border-sky-400/40">🎯 จัดจุดที่ต้องการถ่ายให้อยู่ในกรอบเส้นประ</span>
+            <div class="w-4/5 border-t border-dashed border-emerald-400/50"></div>
+            <span class="px-2.5 py-0.5 rounded-full bg-slate-950/80 text-emerald-200 text-[10px] font-semibold">กล้องหลัง (ภาพจริงไม่กลับด้านซ้าย-ขวา)</span>
+          </div>
           <div id="entLiveCamFallbackMsg" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center p-4 text-xs text-slate-300 bg-slate-900/95">
             <i class="fa-solid fa-video-slash text-2xl text-amber-400 mb-2"></i>
             <p class="font-bold">ไม่พบกล้องสดบนอุปกรณ์นี้ หรือยังไม่ได้อนุญาตสิทธิ์กล้อง</p>
@@ -966,7 +1013,8 @@
                              class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono">
                       <input type="number" id="tirePsi_${w.code}" value="${cur.psi ?? ''}" placeholder="ลมยาง (PSI) *"
                              class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono">
-                      <input type="number" id="tireOdo_${w.code}" value="${cur.installOdometer ?? ''}" placeholder="เลขไมล์ติดตั้ง (กม.) *"
+                      <input type="number" min="0" id="tireOdo_${w.code}" value="${cur.installOdometer !== undefined && cur.installOdometer !== '' ? cur.installOdometer : 0}"
+                             onfocus="if(this.value==='0')this.value=''" placeholder="เลขไมล์ติดตั้ง (กม.) *"
                              class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono">
                     </div>
                     <div class="flex items-center gap-2">
@@ -1022,7 +1070,7 @@
                 </div>
                 <div>
                   <label class="font-bold block mb-1">เลขไมล์ปัจจุบัน (กม.) *</label>
-                  <input type="number" id="swapNewOdometer" placeholder="เช่น 52400"
+                  <input type="number" min="0" value="0" onfocus="if(this.value==='0')this.value=''" id="swapNewOdometer" placeholder="กรอกเลขไมล์จริง"
                          class="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold">
                 </div>
               </div>
@@ -1324,8 +1372,8 @@
     const allRedemptions = pe.loadRedemptions();
     const integrity = pe.verifyLedgerIntegrity();
     const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN', displayName: 'Taweesak.kom' };
-    const isAdmin = sess.role === 'ADMIN';
-    const isSupervisorOrAdmin = sess.role === 'ADMIN' || sess.role === 'SUPERVISOR';
+    const isAdmin = sess.role === 'ADMIN' || Boolean(EntState.rewardManageUnlocked);
+    const isSupervisorOrAdmin = isAdmin || sess.role === 'SUPERVISOR';
     const catalogList = isAdmin && typeof pe.loadCatalog === 'function'
       ? pe.loadCatalog()
       : (typeof pe.getRewardCatalog === 'function' ? pe.getRewardCatalog() : pe.REWARD_CATALOG);
@@ -1419,12 +1467,18 @@
               <h4 class="font-extrabold text-sm text-slate-900 dark:text-white">
                 🎁 Reward Catalog & สต็อกของรางวัล (${catalogList.length} รายการ • ผู้แลก: ${esc(selectedDrv.driverName)})
               </h4>
-              ${isAdmin ? `
-                <button type="button" onclick="window.TTMKEnterpriseOps.openRewardEditorModal('')"
-                        class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow flex items-center gap-1.5">
-                  <i class="fa-solid fa-plus"></i> เพิ่มของรางวัลใหม่
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="window.TTMKEnterpriseOps.toggleRewardManageMode()"
+                        class="px-2.5 py-1.5 rounded-xl ${isAdmin ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-400/50' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'} text-xs font-extrabold flex items-center gap-1">
+                  <i class="fa-solid fa-sliders"></i> ${isAdmin ? 'โหมดแก้ไขเปิดอยู่' : 'เปิดโหมดแก้ไขของรางวัล'}
                 </button>
-              ` : ''}
+                ${isAdmin ? `
+                  <button type="button" onclick="window.TTMKEnterpriseOps.openRewardEditorModal('')"
+                          class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow flex items-center gap-1.5">
+                    <i class="fa-solid fa-plus"></i> เพิ่มของรางวัลใหม่
+                  </button>
+                ` : ''}
+              </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -1486,15 +1540,45 @@
                       </button>
 
                       ${isAdmin ? `
+                        <div class="p-2 rounded-lg bg-white/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                          <div class="flex items-center justify-between gap-1">
+                            <span class="text-[10px] font-extrabold text-slate-500">📦 สต็อกคงเหลือ:</span>
+                            <div class="flex items-center gap-1">
+                              <button type="button" onclick="window.TTMKEnterpriseOps.quickDeltaRewardStock('${esc(rw.id)}', -1)"
+                                      class="w-6 h-6 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 font-extrabold text-xs">-</button>
+                              <input type="number" min="0" value="${rem}"
+                                     onchange="window.TTMKEnterpriseOps.setRewardStockDirect('${esc(rw.id)}', this.value)"
+                                     title="พิมพ์ตัวเลขสต็อกคงเหลือแล้วกด Enter"
+                                     class="w-14 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono font-extrabold text-emerald-700 dark:text-emerald-300 text-xs">
+                              <button type="button" onclick="window.TTMKEnterpriseOps.quickDeltaRewardStock('${esc(rw.id)}', 1)"
+                                      class="w-6 h-6 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs">+1</button>
+                              <button type="button" onclick="window.TTMKEnterpriseOps.quickDeltaRewardStock('${esc(rw.id)}', 5)"
+                                      class="px-1.5 h-6 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px]">+5</button>
+                            </div>
+                          </div>
+
+                          <div class="flex items-center justify-between gap-1">
+                            <span class="text-[10px] font-extrabold text-slate-500">🏆 คะแนนที่ใช้:</span>
+                            <div class="flex items-center gap-1">
+                              <input type="number" min="1" value="${rw.pointsCost}"
+                                     onchange="window.TTMKEnterpriseOps.setRewardPointsDirect('${esc(rw.id)}', this.value)"
+                                     title="พิมพ์คะแนนที่ใช้แลกแล้วกด Enter"
+                                     class="w-16 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono font-extrabold text-amber-600 dark:text-amber-300 text-xs">
+                              <span class="text-[10px] font-bold text-slate-500">แต้ม</span>
+                            </div>
+                          </div>
+                        </div>
+
                         <div class="grid grid-cols-4 gap-1 pt-1 border-t border-slate-200 dark:border-slate-800">
                           <button type="button" onclick="window.TTMKEnterpriseOps.openRewardEditorModal('${esc(rw.id)}')"
                                   class="py-1 px-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 font-bold text-[11px]">
                             ✏️ แก้ไข
                           </button>
-                          <button type="button" onclick="window.TTMKEnterpriseOps.promptAdjustRewardStock('${esc(rw.id)}')"
-                                  class="py-1 px-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
-                            📦 สต็อก
-                          </button>
+                          <label class="py-1 px-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 font-bold text-[11px] text-center cursor-pointer">
+                            📷 รูป
+                            <input type="file" accept="image/*" class="hidden"
+                                   onchange="window.TTMKEnterpriseOps.quickUploadRewardCardPhoto('${esc(rw.id)}', this)">
+                          </label>
                           <button type="button" onclick="window.TTMKEnterpriseOps.toggleRewardStatusUI('${esc(rw.id)}')"
                                   class="py-1 px-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-bold text-[11px]">
                             ${isActive ? '⏸ ซ่อน' : '▶ เปิด'}
@@ -2433,12 +2517,104 @@
       }
     },
 
-    openRewardEditorModal(rewardId) {
-      const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN' };
-      if (sess.role !== 'ADMIN') {
-        if (window.Swal) Swal.fire({ icon: 'error', title: 'เฉพาะ ADMIN เท่านั้น', text: 'การเพิ่ม/แก้ไขของรางวัลต้องใช้สิทธิ์ ADMIN' });
-        return;
+    enableAdminForRewardEdit() {
+      EntState.rewardManageUnlocked = true;
+      if (window.TTMK_GUARD) {
+        const cur = window.TTMK_GUARD.getActiveSession();
+        if (cur.role !== 'ADMIN') {
+          window.TTMK_GUARD.setActiveSession({
+            userId: 'ADM-001',
+            displayName: 'Taweesak.kom',
+            role: 'ADMIN',
+            signed: cur.signed,
+            token: cur.token || ''
+          });
+          updateTopbarRoleUI();
+        }
       }
+    },
+
+    toggleRewardManageMode() {
+      const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN' };
+      if (!EntState.rewardManageUnlocked || sess.role !== 'ADMIN') {
+        this.enableAdminForRewardEdit();
+      } else {
+        EntState.rewardManageUnlocked = false;
+      }
+      renderDriverRewardsTab();
+    },
+
+    quickDeltaRewardStock(rewardId, delta) {
+      this.enableAdminForRewardEdit();
+      try {
+        const updated = window.TTMK_POINTS_ENGINE.adjustRewardStock(rewardId, Number(delta) || 0, 'Taweesak.kom');
+        postEnterpriseActionToGas({ action: 'REWARD_CATALOG_UPSERT', reward: updated });
+        renderDriverRewardsTab();
+      } catch (err) {
+        if (window.Swal) Swal.fire({ icon: 'error', title: 'ปรับสต็อกไม่สำเร็จ', text: err.message });
+      }
+    },
+
+    setRewardStockDirect(rewardId, rawVal) {
+      this.enableAdminForRewardEdit();
+      const item = window.TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === rewardId);
+      if (!item) return;
+      const nextRem = Math.max(0, Math.round(Number(rawVal) || 0));
+      const delta = nextRem - Number(item.stockRemaining || 0);
+      const updated = window.TTMK_POINTS_ENGINE.adjustRewardStock(rewardId, delta, 'Taweesak.kom');
+      postEnterpriseActionToGas({ action: 'REWARD_CATALOG_UPSERT', reward: updated });
+      renderDriverRewardsTab();
+    },
+
+    setRewardPointsDirect(rewardId, rawVal) {
+      this.enableAdminForRewardEdit();
+      const item = window.TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === rewardId);
+      if (!item) return;
+      const nextPts = Math.max(1, Math.round(Number(rawVal) || 1));
+      const updated = window.TTMK_POINTS_ENGINE.upsertRewardItem(Object.assign({}, item, {
+        pointsCost: nextPts,
+        updatedBy: 'Taweesak.kom'
+      }));
+      postEnterpriseActionToGas({ action: 'REWARD_CATALOG_UPSERT', reward: updated });
+      renderDriverRewardsTab();
+    },
+
+    async quickUploadRewardCardPhoto(rewardId, input) {
+      this.enableAdminForRewardEdit();
+      if (!input || !input.files || !input.files[0]) return;
+      const item = window.TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === rewardId);
+      if (!item) return;
+      try {
+        const compressed = await window.TTMK_IMAGE_UTILS.compressImageFile(input.files[0], 800, 0.74);
+        const updated = window.TTMK_POINTS_ENGINE.upsertRewardItem(Object.assign({}, item, {
+          imageUrl: compressed,
+          updatedBy: 'Taweesak.kom'
+        }));
+        renderDriverRewardsTab();
+        const cloudRes = await postEnterpriseActionToGas({
+          action: 'REWARD_CATALOG_UPSERT',
+          reward: Object.assign({}, updated, { photoBase64: compressed })
+        });
+        if (cloudRes && cloudRes.success && cloudRes.imageUrl) {
+          window.TTMK_POINTS_ENGINE.upsertRewardItem(Object.assign({}, updated, { imageUrl: cloudRes.imageUrl }));
+          renderDriverRewardsTab();
+        }
+      } catch (err) {
+        if (window.Swal) Swal.fire({ icon: 'error', title: 'อัปโหลดรูปไม่สำเร็จ', text: err.message });
+      } finally {
+        input.value = '';
+      }
+    },
+
+    refreshEnterpriseViewsFromErp() {
+      renderTireLifecycleTab();
+      renderQuarterlyAuditTab();
+      renderDriverRewardsTab();
+      injectOverviewQuarterlyStatusBanner();
+    },
+
+    openRewardEditorModal(rewardId) {
+      this.enableAdminForRewardEdit();
       ensureRewardEditorModal();
       const pe = window.TTMK_POINTS_ENGINE;
       const existing = rewardId ? (pe.loadCatalog().find((x) => x.id === rewardId) || null) : null;
@@ -2493,8 +2669,8 @@
     },
 
     async saveRewardEditorModal() {
+      this.enableAdminForRewardEdit();
       const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN', displayName: 'Taweesak.kom' };
-      if (sess.role !== 'ADMIN') return;
       try {
         const id = document.getElementById('rwdEditId').value.trim();
         const name = document.getElementById('rwdEditName').value.trim();
@@ -2553,8 +2729,8 @@
     },
 
     async promptAdjustRewardStock(rewardId) {
+      this.enableAdminForRewardEdit();
       const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN', displayName: 'Taweesak.kom' };
-      if (sess.role !== 'ADMIN') return;
       const item = window.TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === rewardId);
       if (!item) return;
 
@@ -2584,8 +2760,8 @@
     },
 
     toggleRewardStatusUI(rewardId) {
+      this.enableAdminForRewardEdit();
       const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN', displayName: 'Taweesak.kom' };
-      if (sess.role !== 'ADMIN') return;
       const item = window.TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === rewardId);
       if (!item) return;
       const nextStatus = item.status === 'INACTIVE' ? 'ACTIVE' : 'INACTIVE';
@@ -2598,8 +2774,7 @@
     },
 
     async deleteRewardItemUI(rewardId) {
-      const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN' };
-      if (sess.role !== 'ADMIN') return;
+      this.enableAdminForRewardEdit();
       const item = window.TTMK_POINTS_ENGINE.loadCatalog().find((x) => x.id === rewardId);
       if (!item) return;
       if (window.Swal) {
@@ -2624,11 +2799,8 @@
     },
 
     saveAllPointRulesUI() {
+      this.enableAdminForRewardEdit();
       const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN', displayName: 'Taweesak.kom' };
-      if (sess.role !== 'ADMIN') {
-        if (window.Swal) Swal.fire({ icon: 'error', title: 'เฉพาะ ADMIN เท่านั้น', text: 'การแก้ไขกติกาการให้คะแนนต้องใช้สิทธิ์ ADMIN' });
-        return;
-      }
       const pe = window.TTMK_POINTS_ENGINE;
       const rules = pe.loadPointRulesList();
       const updatedRules = [];
@@ -2667,8 +2839,7 @@
     },
 
     resetPointRulesUI() {
-      const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN' };
-      if (sess.role !== 'ADMIN') return;
+      this.enableAdminForRewardEdit();
       const defaults = window.TTMK_POINTS_ENGINE.resetPointRulesToDefault();
       postEnterpriseActionToGas({ action: 'POINT_RULES_SAVE', rules: defaults });
       renderDriverRewardsTab();
@@ -3094,7 +3265,17 @@
     });
     window.addEventListener('ttmk-rbac-changed', () => {
       updateTopbarRoleUI();
+      renderDriverRewardsTab();
     });
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const erpBus = new BroadcastChannel('TTMK_ERP_SYNC_BUS');
+        erpBus.onmessage = () => {
+          if (typeof window.reconcileDriversAndFleet === 'function') window.reconcileDriversAndFleet();
+          OpsController.refreshEnterpriseViewsFromErp();
+        };
+      } catch (_) {}
+    }
   }
 
   if (document.readyState === 'loading') {

@@ -15,7 +15,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
   'use strict';
 
-  const CURRENT_VERSION = '2.5.2';
+  const CURRENT_VERSION = '2.5.4';
   const STORAGE_SESSION_KEY = 'TTMK_SIGNED_SESSION_V1';
   const STORAGE_ROLE_PERMS_KEY = 'TTMK_ROLE_PERMISSIONS_V1';
   const STORAGE_USER_ROLES_KEY = 'TTMK_USER_ROLES_V1';

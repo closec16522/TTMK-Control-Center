@@ -235,9 +235,19 @@
           __ttmkSkipTelemetry: true
         });
         if (res && (res.ok || res.type === 'opaque')) {
-          storage.removeItem(STORAGE_KEY);
-          notifyCrossTab('telemetry_flushed', { count: queue.length });
-          return { flushed: queue.length, remaining: 0, skipped: false };
+          let accepted = true;
+          if (typeof res.json === 'function') {
+            try {
+              const cloned = typeof res.clone === 'function' ? res.clone() : res;
+              const j = await cloned.json();
+              if (j && j.success === false) accepted = false;
+            } catch (_) {}
+          }
+          if (accepted) {
+            storage.removeItem(STORAGE_KEY);
+            notifyCrossTab('telemetry_flushed', { count: queue.length });
+            return { flushed: queue.length, remaining: 0, skipped: false };
+          }
         }
       } catch (_) {
         /* เก็บไว้ในคิวออฟไลน์เพื่อลองใหม่รอบหน้า */

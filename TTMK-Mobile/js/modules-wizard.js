@@ -51,6 +51,28 @@ const LiveCam = {
       }
       if (!acquired) throw (lastCamErr || new Error('Camera unavailable'));
       this.stream = acquired;
+      const track = this.stream.getVideoTracks()[0];
+      const settings = (track && typeof track.getSettings === 'function') ? track.getSettings() : {};
+      const actualIsFront = settings.facingMode
+        ? (settings.facingMode === 'user')
+        : (facing === 'user');
+      this.facingMode = actualIsFront ? 'user' : 'environment';
+
+      // Strict Left-Right Mirror Prevention:
+      // - Front camera ('user'): mirror preview like a natural selfie mirror
+      // - Rear camera ('environment'): NEVER mirror so numbers/plates are right-way-round
+      videoEl.classList.toggle('camera-mirror', actualIsFront);
+      videoEl.classList.toggle('camera-unmirrored', !actualIsFront);
+
+      if (videoElementId === 'sharedLiveSnapVideo') {
+        const sharedStage = document.getElementById('sharedLiveSnapStage');
+        const faceGuide = document.getElementById('sharedLiveSnapFaceGuide');
+        const boxGuide = document.getElementById('sharedLiveSnapBoxGuide');
+        if (sharedStage) sharedStage.classList.toggle('camera-stage-face', actualIsFront);
+        if (faceGuide) faceGuide.classList.toggle('hidden', !actualIsFront);
+        if (boxGuide) boxGuide.classList.toggle('hidden', actualIsFront);
+      }
+
       videoEl.srcObject = this.stream;
       videoEl.setAttribute('playsinline', 'true');
       videoEl.setAttribute('webkit-playsinline', 'true');
@@ -162,6 +184,7 @@ const AlcWizard = {
   bpSys: 118,
   bpDia: 78,
   bpPulse: 74,
+  bpConfirmed: false,
 
   async getTodayAlcoholReports() {
     if (!MobileState.driver) return [];
@@ -194,13 +217,15 @@ const AlcWizard = {
       }
     });
 
-    ['alcFaceResultBadge', 'alcOcrStatusBox', 'alcZeroConfirmBadge', 'alcBpPhotoBadge'].forEach((bId) => {
+    ['alcFaceResultBadge', 'alcOcrStatusBox', 'alcZeroConfirmBadge', 'alcBpPhotoBadge', 'alcBpConfirmBadge'].forEach((bId) => {
       const bEl = document.getElementById(bId);
       if (bEl) {
         bEl.classList.add('hidden');
         bEl.innerHTML = '';
       }
     });
+    const faceOv = document.getElementById('alcFaceKycOverlay');
+    if (faceOv) faceOv.classList.remove('hidden');
 
     const valInp = document.getElementById('alcValueInput');
     if (valInp) valInp.value = '0.00';
@@ -209,7 +234,7 @@ const AlcWizard = {
     const b3 = document.getElementById('btnAlcNextToStep3');
     if (b3) b3.disabled = true;
     const bSub = document.getElementById('btnAlcSubmitFinal');
-    if (bSub) bSub.disabled = false;
+    if (bSub) bSub.disabled = true;
   },
 
   async open() {
@@ -222,6 +247,7 @@ const AlcWizard = {
     this.alcoholValue = '0.00';
     this.alcoholConfirmed = false;
     this.bpPhoto = null;
+    this.bpConfirmed = false;
 
     this.resetAllWizardDomForNewRound();
 
@@ -287,6 +313,8 @@ const AlcWizard = {
       preview.classList.remove('hidden');
       video.classList.add('hidden');
     }
+    const faceOv = document.getElementById('alcFaceKycOverlay');
+    if (faceOv) faceOv.classList.add('hidden');
     LiveCam.stop();
 
     const badge = document.getElementById('alcFaceResultBadge');
@@ -329,6 +357,8 @@ const AlcWizard = {
     this.facePhoto = null;
     document.getElementById('alcFaceCapturedImg').classList.add('hidden');
     document.getElementById('alcFaceVideo').classList.remove('hidden');
+    const faceOv = document.getElementById('alcFaceKycOverlay');
+    if (faceOv) faceOv.classList.remove('hidden');
     document.getElementById('btnAlcNextToStep2').disabled = true;
     await LiveCam.start('alcFaceVideo', 'user', () => LiveCam.start('alcFaceVideo', 'user'));
   },
@@ -427,9 +457,10 @@ const AlcWizard = {
     await LiveCam.start('alcBpVideo', 'environment', () => LiveCam.start('alcBpVideo', 'environment'));
   },
 
-  captureBpMonitor() {
+  async captureBpMonitor() {
     const captured = captureFromActiveVideoOrSim('alcBpVideo', 'Blood Pressure Monitor');
     this.bpPhoto = captured.dataUrl;
+    this.bpConfirmed = false;
     LiveCam.stop();
 
     document.getElementById('alcBpCapturedImg').src = this.bpPhoto;
@@ -437,16 +468,75 @@ const AlcWizard = {
     document.getElementById('alcBpVideo').classList.add('hidden');
 
     const bpBadge = document.getElementById('alcBpPhotoBadge');
-    bpBadge.className = 'badge-pill badge-pass';
-    bpBadge.innerHTML = `<i class="fa-solid fa-camera"></i> แนบภาพหน้าจอความดันสำเร็จ (${captured.sizeKB} KB)`;
+    bpBadge.className = 'badge-pill badge-warn';
+    bpBadge.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles fa-spin"></i> แนบภาพแล้ว (${captured.sizeKB} KB) • กำลังตรวจสอบตัวเลขหน้าจอ...`;
     bpBadge.classList.remove('hidden');
+
+    if (navigator.onLine) {
+      try {
+        const resp = await fetch(TTMK_CONFIG.GAS_ALCOHOL_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'geminiProxy',
+            prompt: 'Read the blood pressure monitor screen values SYS, DIA, PULSE. Return strict JSON {"sys": 118, "dia": 78, "pulse": 74}',
+            imageBase64: this.bpPhoto
+          })
+        });
+        if (resp.ok) {
+          const j = await resp.json();
+          if (j && j.data && Number(j.data.sys) > 50 && Number(j.data.dia) > 30) {
+            document.getElementById('bpSysInput').value = Math.round(Number(j.data.sys));
+            document.getElementById('bpDiaInput').value = Math.round(Number(j.data.dia));
+            if (Number(j.data.pulse) > 25) document.getElementById('bpPulseInput').value = Math.round(Number(j.data.pulse));
+          }
+        }
+      } catch (_) {}
+    }
+
+    this.evaluateBpCriteria();
+    bpBadge.className = 'badge-pill badge-pass';
+    bpBadge.innerHTML = `<i class="fa-solid fa-camera"></i> แนบภาพหน้าจอความดันสำเร็จ (${captured.sizeKB} KB) • กรุณากดยืนยันค่าด้านล่าง`;
   },
 
   async retakeBp() {
     this.bpPhoto = null;
+    this.bpConfirmed = false;
     document.getElementById('alcBpCapturedImg').classList.add('hidden');
     document.getElementById('alcBpVideo').classList.remove('hidden');
+    const cBadge = document.getElementById('alcBpConfirmBadge');
+    if (cBadge) cBadge.classList.add('hidden');
+    const subBtn = document.getElementById('btnAlcSubmitFinal');
+    if (subBtn) subBtn.disabled = true;
     await LiveCam.start('alcBpVideo', 'environment', () => LiveCam.start('alcBpVideo', 'environment'));
+  },
+
+  onBpInputEdited() {
+    this.bpConfirmed = false;
+    const cBadge = document.getElementById('alcBpConfirmBadge');
+    if (cBadge) cBadge.classList.add('hidden');
+    const subBtn = document.getElementById('btnAlcSubmitFinal');
+    if (subBtn) subBtn.disabled = true;
+    this.evaluateBpCriteria();
+  },
+
+  confirmBpValues() {
+    if (!this.bpPhoto) {
+      Swal.fire({ icon: 'warning', title: 'กรุณาถ่ายภาพหน้าจอเครื่องวัดความดันสดก่อน', text: 'บังคับถ่ายสดจากกล้องหลังเพื่อให้เห็นตัวเลขตรงตามหน้าจอจริง' });
+      return;
+    }
+    const isNormal = this.evaluateBpCriteria();
+    this.bpConfirmed = true;
+    const cBadge = document.getElementById('alcBpConfirmBadge');
+    if (cBadge) {
+      cBadge.classList.remove('hidden');
+      cBadge.className = isNormal ? 'badge-pill badge-pass' : 'badge-pill badge-warn';
+      cBadge.innerHTML = isNormal
+        ? `<i class="fa-solid fa-circle-check"></i> ยืนยันค่าความดัน ${this.bpSys}/${this.bpDia} mmHg • ชีพจร ${this.bpPulse} bpm (พร้อมบันทึก)`
+        : `<i class="fa-solid fa-triangle-exclamation"></i> ยืนยันค่าความดัน ${this.bpSys}/${this.bpDia} mmHg (เกินเกณฑ์ปกติ — พร้อมบันทึกผล)`;
+    }
+    const subBtn = document.getElementById('btnAlcSubmitFinal');
+    if (subBtn) subBtn.disabled = false;
   },
 
   evaluateBpCriteria() {
@@ -473,6 +563,10 @@ const AlcWizard = {
     if (this.isSubmitting) return;
     if (!this.bpPhoto) {
       Swal.fire({ icon: 'warning', title: 'กรุณาถ่ายภาพหน้าจอเครื่องวัดความดันสดก่อนบันทึก' });
+      return;
+    }
+    if (!this.bpConfirmed) {
+      Swal.fire({ icon: 'warning', title: 'กรุณากดปุ่ม "ยืนยันค่าความดันโลหิต & ชีพจร" ก่อนบันทึก' });
       return;
     }
 
@@ -692,7 +786,7 @@ const TruckWizard = {
     this.dashcamRecPhoto = null;
 
     document.getElementById('trkNoAssistantChk').checked = false;
-    document.getElementById('trkOdometerInput').value = '152500';
+    document.getElementById('trkOdometerInput').value = '0';
     document.getElementById('trkDefectsNoteInput').value = '';
 
     this.initChecklistAnswers();
@@ -806,8 +900,8 @@ const TruckWizard = {
 
   goToPreDepartureStep() {
     const odo = document.getElementById('trkOdometerInput').value.trim();
-    if (!odo) {
-      Swal.fire({ icon: 'warning', title: 'กรุณาระบุเลขไมล์รถปัจจุบัน' });
+    if (!odo || Number(odo) <= 0) {
+      Swal.fire({ icon: 'warning', title: 'กรุณากรอกเลขไมล์รถปัจจุบัน', text: 'ระบุเลขไมล์จริงของรถจากหน้าปัด (ต้องมากกว่า 0 กม.)' });
       return;
     }
     const hasDefect = Object.values(this.answers).includes('DEFECT');
@@ -1114,7 +1208,7 @@ const MaintWizard = {
 
     document.getElementById('mntCategorySelect').value = 'เบรก/ลม';
     document.getElementById('mntUrgencySelect').value = 'ปกติ';
-    document.getElementById('mntOdoInput').value = '152500';
+    document.getElementById('mntOdoInput').value = '0';
     document.getElementById('mntSymptomInput').value = '';
     document.getElementById('mntGarageInput').value = '';
     document.getElementById('mntLaborInput').value = '0';
@@ -1201,6 +1295,10 @@ const MaintWizard = {
     const symptom = document.getElementById('mntSymptomInput').value.trim();
     const garage = document.getElementById('mntGarageInput').value.trim() || '-';
 
+    if (!odo || Number(odo) <= 0) {
+      Swal.fire({ icon: 'warning', title: 'กรุณากรอกเลขไมล์ขณะแจ้งซ่อม', text: 'ระบุเลขไมล์จริงของรถ (ต้องมากกว่า 0 กม.)' });
+      return;
+    }
     if (!symptom) {
       Swal.fire({ icon: 'warning', title: 'กรุณาระบุอาการเสียหรือรายละเอียดงานซ่อม' });
       return;

@@ -532,7 +532,9 @@
                     <input type="text" id="mobTireDot_${w.code}" class="ent-input" placeholder="DOT/ล็อต เช่น 2425 *" value="${esc(t.dotCode || '')}">
                     <input type="number" step="0.1" id="mobTireTread_${w.code}" class="ent-input" placeholder="ดอกยาง mm *" value="${t.treadMm ?? ''}">
                     <input type="number" id="mobTirePsi_${w.code}" class="ent-input" placeholder="ลมยาง PSI *" value="${t.psi !== undefined && t.psi !== '' ? t.psi : w.psi}">
-                    <input type="number" id="mobTireOdo_${w.code}" class="ent-input" placeholder="เลขไมล์ติดตั้ง *" value="${t.installOdometer ?? ''}">
+                    <input type="number" min="0" id="mobTireOdo_${w.code}" class="ent-input" placeholder="เลขไมล์ติดตั้ง *"
+                           value="${t.installOdometer !== undefined && t.installOdometer !== '' ? t.installOdometer : 0}"
+                           onfocus="if(this.value==='0')this.value=''">
                   </div>
                   <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:0.4rem;">
                     <button type="button" class="btn-touch btn-primary" style="min-height:42px; font-size:0.8rem; padding:0.35rem 0.5rem;"
@@ -565,7 +567,7 @@
               <option value="แก้มยางฉีก/บวม">แก้มยางฉีก/บวม</option>
               <option value="ครบกำหนดสลับยาง">ครบกำหนดสลับยาง</option>
             </select>
-            <input type="number" id="mobSwapOdo" class="ent-input" placeholder="เลขไมล์ปัจจุบัน (กม.) *">
+            <input type="number" min="0" value="0" onfocus="if(this.value==='0')this.value=''" id="mobSwapOdo" class="ent-input" placeholder="เลขไมล์ปัจจุบัน (กม.) *">
             <input type="text" id="mobSwapBrand" class="ent-input" placeholder="ยี่ห้อ/รุ่น & DOT ยางใหม่ *">
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.4rem;">
               <input type="number" step="0.1" id="mobSwapTread" class="ent-input" placeholder="ดอกยางใหม่ (mm) *">

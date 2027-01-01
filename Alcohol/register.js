@@ -906,14 +906,40 @@ async function captureMasterFace() {
 
   if (!regState.stream) return;
 
-  canvas.width = videoEl.videoWidth || 640;
-  canvas.height = videoEl.videoHeight || 480;
+  const rawW = videoEl.videoWidth || 640;
+  const rawH = videoEl.videoHeight || 480;
+  const stageEl = videoEl.parentElement;
+  const rect = stageEl && stageEl.getBoundingClientRect ? stageEl.getBoundingClientRect() : null;
+  const stageAspect = (rect && rect.width > 40 && rect.height > 40) ? (rect.width / rect.height) : 0.75;
+  const rawAspect = rawW / rawH;
+
+  let sx = 0;
+  let sy = 0;
+  let sW = rawW;
+  let sH = rawH;
+  if (Math.abs(rawAspect - stageAspect) > 0.02) {
+    if (rawAspect > stageAspect) {
+      sW = Math.round(rawH * stageAspect);
+      sx = Math.round((rawW - sW) / 2);
+    } else {
+      sH = Math.round(rawW / stageAspect);
+      sy = Math.round((rawH - sH) / 2);
+    }
+  }
+
+  const maxDim = 960;
+  const scale = Math.max(sW, sH) > maxDim ? (maxDim / Math.max(sW, sH)) : 1;
+  canvas.width = Math.max(300, Math.round(sW * scale));
+  canvas.height = Math.max(400, Math.round(sH * scale));
   const ctx = canvas.getContext("2d");
-  // กลับด้านแนวนอน (Mirror) เพื่อให้ภาพที่บันทึกตรงกับที่เห็นในจอกระจก ไม่หลอกตา
+  // Center-crop 3:4 ให้ตรงกรอบสแกนใบหน้าเป๊ะ 100% ไม่ขยับตำแหน่งเวลาถ่าย
+  const shouldMirror = videoEl.classList.contains("camera-mirror");
   ctx.save();
-  ctx.translate(canvas.width, 0);
-  ctx.scale(-1, 1);
-  ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+  if (shouldMirror) {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(videoEl, sx, sy, sW, sH, 0, 0, canvas.width, canvas.height);
   ctx.restore();
 
   const photoDataUrl = canvas.toDataURL("image/jpeg", 0.90);

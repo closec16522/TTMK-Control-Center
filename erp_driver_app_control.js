@@ -506,7 +506,7 @@
             engine: isEv ? 'Electric Motor 180kW' : 'ISUZU 4HK1-TCS 210PS Euro 5',
             driver: drv.driverName,
             driverId: drv.driverId,
-            odo: 120000,
+            odo: 0,
             status: 'พร้อมใช้งาน',
             location: '14.5835, 100.9737'
           }, appState.vehicles.length + 1);
@@ -774,6 +774,9 @@
     if (typeof populatePlateSelect === 'function') populatePlateSelect();
     if (typeof renderLiveFleetMap === 'function' && getAppStateObj() && appState.leafletMap) renderLiveFleetMap();
     if (typeof updateOverviewKpisAndCharts === 'function') updateOverviewKpisAndCharts();
+    if (window.TTMKEnterpriseOps && typeof window.TTMKEnterpriseOps.refreshEnterpriseViewsFromErp === 'function') {
+      window.TTMKEnterpriseOps.refreshEnterpriseViewsFromErp();
+    }
   }
 
   // Unified GAS Gateway fetch for Registered_Drivers & Fleet_Vehicles
@@ -1179,6 +1182,11 @@
       document.getElementById('erpVehicleFuelTypeInput').value = 'Diesel';
       document.getElementById('erpVehicleStatusInput').value = 'พร้อมใช้งาน';
       document.getElementById('erpVehicleDriverInput').value = '-';
+      const odoIn = document.getElementById('erpVehicleOdoInput');
+      if (odoIn) {
+        odoIn.value = '0';
+        odoIn.setAttribute('onfocus', "if(this.value==='0')this.value=''");
+      }
       if (hiddenId) hiddenId.value = '';
       if (sel) sel.value = '__NONE__';
     }
@@ -1890,7 +1898,7 @@
           engine: isEv ? 'Electric Motor 180kW' : 'ISUZU 4HK1-TCS 210PS Euro 5',
           driver: driverRecord.driverName,
           driverId: driverRecord.driverId,
-          odo: 120000,
+          odo: 0,
           status: 'พร้อมใช้งาน',
           location: '14.5835, 100.9737'
         }, appState.vehicles.length + 1);
@@ -2426,10 +2434,17 @@
 
     // Listen for driver self-profile edits from TTMK-Mobile in other tabs/iframes
     window.addEventListener('storage', (ev) => {
-      if (ev.key === ERP_DRV_STORAGE_KEY || ev.key === ERP_VEH_OVERRIDES_KEY) {
+      if (ev.key === ERP_DRV_STORAGE_KEY || ev.key === ERP_VEH_OVERRIDES_KEY || ev.key === ERP_VEH_LIST_KEY) {
         refreshAllErpViews();
       }
     });
+    if (erpSyncChannel) {
+      erpSyncChannel.onmessage = (ev) => {
+        if (ev && ev.data && ev.data.type === 'MOBILE_SELF_PROFILE_UPDATED') {
+          refreshAllErpViews();
+        }
+      };
+    }
 
     refreshAllErpViews();
 

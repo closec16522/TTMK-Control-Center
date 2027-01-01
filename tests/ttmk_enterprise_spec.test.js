@@ -650,6 +650,46 @@ test('7.2 Dynamic Point_Rules: PER_TRIP maxPerDay cap, custom point value, 7-day
   assert.strictEqual(chainCheck.valid, true, 'Points_Ledger Hash-Chain must remain 100% valid after CRUD, redemptions, streaks, and manual bonuses');
 });
 
+test('7.3 Inline Reward/Stock editors, 2-way ERP Driver-Vehicle sync, Odometer=0 defaults, BP Confirm buttons, and Bank e-KYC Camera alignment', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const entOps = fs.readFileSync(path.join(rootDir, 'enterprise_fleet_ops.js'), 'utf8');
+  const erpJs = fs.readFileSync(path.join(rootDir, 'erp_driver_app_control.js'), 'utf8');
+  const mobHtml = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/index.html'), 'utf8');
+  const mobCss = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/css/app.css'), 'utf8');
+  const mobCfg = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/js/config-and-db.js'), 'utf8');
+  const mobWiz = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/js/modules-wizard.js'), 'utf8');
+  const mobMain = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/js/app-main.js'), 'utf8');
+  const alcHtml = fs.readFileSync(path.join(rootDir, 'Alcohol/index.html'), 'utf8');
+  const alcJs = fs.readFileSync(path.join(rootDir, 'Alcohol/app.js'), 'utf8');
+  const regHtml = fs.readFileSync(path.join(rootDir, 'Alcohol/register.html'), 'utf8');
+  const regJs = fs.readFileSync(path.join(rootDir, 'Alcohol/register.js'), 'utf8');
+  const chkHtml = fs.readFileSync(path.join(rootDir, 'CheckTruck/index.html'), 'utf8');
+  const mntHtml = fs.readFileSync(path.join(rootDir, 'maintenance/index.html'), 'utf8');
+
+  // 1. Direct Reward Catalog & Stock controls + token fix
+  assert.ok(entOps.includes('setRewardStockDirect') && entOps.includes('quickDeltaRewardStock') && entOps.includes('setRewardPointsDirect'));
+  assert.ok(entOps.includes('sess.token || sess.sessionToken'));
+
+  // 2. 2-way ERP Driver <-> Vehicle sync across Control Center & Mobile
+  assert.ok(entOps.includes('refreshEnterpriseViewsFromErp') && erpJs.includes('refreshEnterpriseViewsFromErp'));
+  assert.ok(mobMain.includes('MOBILE_SELF_PROFILE_UPDATED') && erpJs.includes('MOBILE_SELF_PROFILE_UPDATED'));
+  assert.ok(mobMain.includes('getMergedFleetPlatesForMobile'));
+
+  // 3. Odometer defaults to 0 (never pre-filled 152500 / 120000)
+  assert.ok(!mobWiz.includes("'152500'") && !mobHtml.includes('value="152500"'));
+  assert.ok(!erpJs.includes('odo: 120000'));
+  assert.ok(chkHtml.includes('id="finalOdometer" value="0"') && mntHtml.includes('id="odometer" value="0"'));
+
+  // 4. Explicit Blood Pressure Confirm button on both Mobile & Web Alcohol apps
+  assert.ok(mobHtml.includes('btnConfirmBpReading') && mobWiz.includes('confirmBpValues()') && mobWiz.includes('this.bpConfirmed'));
+  assert.ok(alcHtml.includes('btnConfirmBPReading') && alcJs.includes('window.confirmBPReading') && alcJs.includes('appState.bpConfirmed'));
+
+  // 5. Bank e-KYC full-viewport Face & Shoulders SVG reticle + 3:4 center-crop alignment + anti-mirror rear camera + 3-col bottom nav
+  assert.ok(mobHtml.includes('kycFaceCutoutAlc') && alcHtml.includes('webAlcKycMask') && regHtml.includes('regMasterKycMask'));
+  assert.ok(mobCfg.includes('stageAspect') && alcJs.includes('stageAspect') && regJs.includes('stageAspect'));
+  assert.ok(mobWiz.includes('camera-unmirrored') && mobCss.includes('grid-template-columns: repeat(3, minmax(0, 1fr))'));
+});
+
 (async () => {
   for (const t of testQueue) {
     await t.fn();

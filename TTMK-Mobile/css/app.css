@@ -496,7 +496,7 @@ body {
   border-top: 2px solid var(--border-strong);
   box-shadow: var(--shadow-nav);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding-bottom: var(--safe-bottom);
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
@@ -639,45 +639,145 @@ body[data-theme="night"] .bottom-nav-btn.active {
   border-color: var(--status-pass-border);
 }
 
-/* Live Camera Box (with Safari < 15 padding fallback alongside aspect-ratio) */
+/* Live Camera Box (Full-Width Immersive Bank e-KYC Style + Safari < 15 fallback) */
+.camera-mirror {
+  -webkit-transform: scaleX(-1) !important;
+  transform: scaleX(-1) !important;
+}
+
+.camera-unmirrored {
+  -webkit-transform: none !important;
+  transform: none !important;
+}
+
 .camera-stage {
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
-  min-height: 220px;
-  max-height: 52vh;
+  min-height: 300px;
+  max-height: 60vh;
+  max-height: 60dvh;
   background-color: #020617;
-  border-radius: 1rem;
+  border-radius: 1.15rem;
   overflow: hidden;
-  border: 2px solid var(--border-strong);
+  border: 2.5px solid #0284c7;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.35);
+}
+
+.camera-stage.camera-stage-face {
+  aspect-ratio: 3 / 4;
+  min-height: 380px;
+  max-height: 66vh;
+  max-height: 66dvh;
 }
 
 .camera-stage video,
 .camera-stage img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center center;
 }
 
+/* Bank e-KYC Face & Shoulders Full-Viewport Guide */
+.bank-kyc-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem;
+}
+
+.bank-kyc-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.bank-kyc-pill {
+  position: relative;
+  z-index: 5;
+  background: rgba(2, 6, 23, 0.78);
+  color: #e0f2fe;
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  border-radius: 999px;
+  padding: 0.28rem 0.8rem;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-align: center;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.bank-kyc-scanline {
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  top: 20%;
+  height: 2.5px;
+  background: linear-gradient(90deg, transparent, #38bdf8, #34d399, #38bdf8, transparent);
+  box-shadow: 0 0 12px #38bdf8;
+  z-index: 5;
+  animation: bankKycSweep 2.6s ease-in-out infinite;
+}
+
+@keyframes bankKycSweep {
+  0%, 100% { top: 18%; opacity: 0.65; }
+  50% { top: 76%; opacity: 1; }
+}
+
+/* 4-Corner Glowing Device / Meter / BP / Truck Reticle Frame */
 .camera-guide-frame {
   position: absolute;
-  inset: 12%;
-  border: 2.5px dashed rgba(56, 189, 248, 0.85);
+  inset: 10% 8%;
+  border: 2px dashed rgba(56, 189, 248, 0.82);
   border-radius: 1rem;
   pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.44);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem;
+}
+
+.camera-guide-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: #38bdf8;
+  border-style: solid;
+}
+.camera-guide-corner.tl { top: -2px; left: -2px; border-width: 4px 0 0 4px; border-top-left-radius: 0.85rem; }
+.camera-guide-corner.tr { top: -2px; right: -2px; border-width: 4px 4px 0 0; border-top-right-radius: 0.85rem; }
+.camera-guide-corner.bl { bottom: -2px; left: -2px; border-width: 0 0 4px 4px; border-bottom-left-radius: 0.85rem; }
+.camera-guide-corner.br { bottom: -2px; right: -2px; border-width: 0 4px 4px 0; border-bottom-right-radius: 0.85rem; }
+
+.camera-guide-centerline {
+  width: 82%;
+  border-top: 1.5px dashed rgba(52, 211, 153, 0.65);
 }
 
 .camera-guide-oval {
   position: absolute;
-  width: 56%;
+  width: 62%;
   height: 76%;
   border: 3px dashed #38bdf8;
   border-radius: 50%;
   pointer-events: none;
-  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.42);
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.50);
 }
 
 /* Checklist Pass/Fail Row */

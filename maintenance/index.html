@@ -166,7 +166,7 @@
                 เลขไมล์ปัจจุบัน (กม.) <span class="text-amber-400">*</span>
               </label>
               <div class="relative">
-                <input type="number" id="odometer" required min="0" max="9999999" placeholder="เช่น 168450" inputmode="numeric"
+                <input type="number" id="odometer" value="0" onfocus="if(this.value==='0')this.value=''" required min="0" max="9999999" placeholder="กรอกเลขไมล์จริง" inputmode="numeric"
                        class="w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-800 text-white font-digital text-base font-bold outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 pr-10">
                 <span class="absolute right-3 top-3 text-[10px] text-slate-400 font-bold">KM</span>
               </div>
