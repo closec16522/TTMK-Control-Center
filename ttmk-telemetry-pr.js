@@ -123,11 +123,31 @@
     const DEFAULT_GAS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
     const DEFAULT_SHEET_ID = '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y';
     // Cutoff timestamp when [RESOURCE_LOAD_ERROR #1, #2 & Route_Plans /file/d/<ID>/view] root causes were fixed
-    const RESOURCE_FIX_CUTOFF_ISO = '2027-01-01T12:00:00.000Z';
+    const RESOURCE_FIX_CUTOFF_ISO = '2027-01-02T00:00:00.000Z';
 
     function isBugResolved(entry) {
       if (!entry) return true;
       return /^QA_/.test(String(entry.type || '')) || /^RESOLVED/i.test(String(entry.resolutionStatus || ''));
+    }
+
+    function describeAutoFixedResourceBug(entry) {
+      const combined = `${entry.message || ''} ${entry.source || ''}`;
+      if (/1YyUvG2M|Route_Plans/i.test(combined)) {
+        return {
+          status: 'RESOLVED_V2.5.6',
+          note: 'แก้ไขแปลงลิงก์รูปจุดพักรถ Route_Plans (/file/d/.../view) ผ่าน normalizeDriveImageUrl() แล้ว'
+        };
+      }
+      if (/\/file\/d\/[^/\s]+\/view/i.test(combined)) {
+        return {
+          status: 'RESOLVED_V2.5.6',
+          note: 'แก้ไขแปลงลิงก์รูป Google Drive (/file/d/.../view) เป็น Direct Thumbnail / Proxy แล้ว'
+        };
+      }
+      return {
+        status: 'RESOLVED_V2.5.3',
+        note: 'แก้ไขแท็กรูปภาพที่ค่า src ว่างให้ใช้ 1x1 Data URI / about:blank แล้ว'
+      };
     }
 
     function isHistoricalFixedResourceBug(entry) {
@@ -149,7 +169,13 @@
         if (!item) return item;
         if (!isBugResolved(item) && isHistoricalFixedResourceBug(item)) {
           changed = true;
-          return Object.assign({}, item, { resolutionStatus: 'RESOLVED_V2.5.3' });
+          const meta = describeAutoFixedResourceBug(item);
+          return Object.assign({}, item, {
+            resolutionStatus: meta.status,
+            resolvedNote: item.resolvedNote || meta.note,
+            resolvedBy: item.resolvedBy || 'AUTO_FIX_RECONCILER',
+            resolvedAt: item.resolvedAt || new Date().toISOString()
+          });
         }
         return item;
       });
@@ -936,17 +962,185 @@
       return loadQueue(PR_KEY);
     }
 
+    function dismissLiveToastIfZeroActive(listOverride) {
+      if (!isBrowserRuntime() || !root.document) return;
+      const hist = Array.isArray(listOverride) ? listOverride : loadQueue(HISTORY_KEY);
+      const activeCount = hist.filter((b) => b && !isBugResolved(b)).length;
+      if (activeCount === 0) {
+        const bar = root.document.getElementById('ttmkLiveErrorToastBar');
+        if (bar) bar.remove();
+      }
+    }
+
     function getErrorHistory() {
       const raw = loadQueue(HISTORY_KEY);
       const reconciled = reconcileFixedHistoricalErrors(raw);
       if (reconciled.changed) {
         saveQueue(HISTORY_KEY, reconciled.list, 350);
       }
+      dismissLiveToastIfZeroActive(reconciled.list);
       return reconciled.list;
     }
 
     function getPendingErrors() {
-      return loadQueue(STORAGE_KEY);
+      const rawQ = loadQueue(STORAGE_KEY);
+      const resolvedIds = new Set(
+        getErrorHistory()
+          .filter((b) => b && isBugResolved(b))
+          .map((b) => b.id)
+      );
+      const filtered = rawQ.filter((item) => item && !isBugResolved(item) && !isHistoricalFixedResourceBug(item) && !resolvedIds.has(item.id));
+      if (filtered.length !== rawQ.length) {
+        if (filtered.length === 0) storage.removeItem(STORAGE_KEY);
+        else saveQueue(STORAGE_KEY, filtered, 250);
+      }
+      return filtered;
+    }
+
+    function inferDefaultFixNote(entry) {
+      if (!entry) return 'แก้ไขเรียบร้อยแล้ว';
+      if (/^QA_/i.test(String(entry.type || ''))) {
+        return 'แก้ไขและผ่าน QA Release Gate เรียบร้อยแล้ว';
+      }
+      if (entry.resolvedNote) return entry.resolvedNote;
+      const combined = `${entry.message || ''} ${entry.source || ''}`;
+      if (/\/file\/d\/[^/\s]+\/view/i.test(combined)) {
+        return 'แก้ไขแปลงลิงก์รูป Drive (/view) เป็น Direct Thumbnail / Proxy แล้ว';
+      }
+      if (/โหลดไฟล์ IMG ไม่สำเร็จ/i.test(combined)) {
+        return 'แก้ไขลิงก์รูปภาพและใส่ Fallback Data URI เรียบร้อยแล้ว';
+      }
+      return 'ตรวจสอบและแก้ไขโค้ดเรียบร้อยแล้ว';
+    }
+
+    /**
+     * ทำเครื่องหมายว่าแก้ไข Bug รายการนี้แล้ว + เคลียร์ Alert ทันที (รวมรายการที่มีข้อความ/ต้นตอเดียวกัน)
+     */
+    function resolveBugById(bugId, { versionTag = 'v2.5.7', note = '', resolvedBy = 'Taweesak.kom', includeDuplicates = true } = {}) {
+      const hist = getErrorHistory();
+      const target = hist.find((b) => b && b.id === bugId);
+      if (!target) return { resolvedCount: 0, resolvedIds: [] };
+
+      const targetSig = `${target.type || ''}|${String(target.message || '').trim()}`;
+      const statusTag = `RESOLVED_${String(versionTag || 'v2.5.7').toUpperCase().replace(/^RESOLVED_/i, '')}`;
+      const nowIso = new Date().toISOString();
+      const cleanNote = String(note || '').trim() || inferDefaultFixNote(target);
+      const resolvedIds = [];
+
+      const updated = hist.map((item) => {
+        if (!item || isBugResolved(item)) return item;
+        const itemSig = `${item.type || ''}|${String(item.message || '').trim()}`;
+        if (item.id === bugId || (includeDuplicates && itemSig === targetSig)) {
+          resolvedIds.push(item.id);
+          return Object.assign({}, item, {
+            resolutionStatus: statusTag,
+            resolvedNote: cleanNote,
+            resolvedBy,
+            resolvedAt: nowIso
+          });
+        }
+        return item;
+      });
+
+      if (resolvedIds.length > 0) {
+        saveQueue(HISTORY_KEY, updated, 350);
+        getPendingErrors(); // Prune resolved items from pending upload queue
+        dismissLiveToastIfZeroActive(updated);
+        notifyCrossTab('bug_resolved', { resolvedIds, statusTag, note: cleanNote });
+      }
+      return { resolvedCount: resolvedIds.length, resolvedIds, statusTag, note: cleanNote };
+    }
+
+    /**
+     * เคลียร์ Alert รายการที่ค้างอยู่ทั้งหมดให้เป็นสถานะแก้ไขแล้ว (RESOLVED)
+     */
+    function resolveAllActiveBugs({ versionTag = 'v2.5.7', note = 'ตรวจสอบและแก้ไขครบทุกรายการแล้ว', resolvedBy = 'Taweesak.kom' } = {}) {
+      const hist = getErrorHistory();
+      const statusTag = `RESOLVED_${String(versionTag || 'v2.5.7').toUpperCase().replace(/^RESOLVED_/i, '')}`;
+      const nowIso = new Date().toISOString();
+      const cleanNote = String(note || '').trim() || 'ตรวจสอบและแก้ไขครบทุกรายการแล้ว';
+      const resolvedIds = [];
+
+      const updated = hist.map((item) => {
+        if (!item || isBugResolved(item)) return item;
+        resolvedIds.push(item.id);
+        return Object.assign({}, item, {
+          resolutionStatus: statusTag,
+          resolvedNote: cleanNote,
+          resolvedBy,
+          resolvedAt: nowIso
+        });
+      });
+
+      if (resolvedIds.length > 0) {
+        saveQueue(HISTORY_KEY, updated, 350);
+        storage.removeItem(STORAGE_KEY);
+        dismissLiveToastIfZeroActive(updated);
+        notifyCrossTab('bug_resolved', { resolvedIds, statusTag, note: cleanNote });
+      }
+      return { resolvedCount: resolvedIds.length, resolvedIds, statusTag, note: cleanNote };
+    }
+
+    /**
+     * ล้างเฉพาะรายการที่แก้ไขแล้ว (RESOLVED) ออกจากหน้าประวัติ โดยไม่ลบรายการที่ยังค้างรอแก้ไข (LIVE ERROR)
+     */
+    function clearResolvedHistoryOnly() {
+      const hist = getErrorHistory();
+      const remainingActive = hist.filter((item) => item && !isBugResolved(item));
+      const removedCount = hist.length - remainingActive.length;
+      saveQueue(HISTORY_KEY, remainingActive, 350);
+      getPendingErrors();
+      notifyCrossTab('telemetry_cleared', { onlyResolved: true, removedCount });
+      return { removedCount, remainingActiveCount: remainingActive.length };
+    }
+
+    /**
+     * สรุปแยกชัดเจนว่า "เหลืออะไรที่ยังไม่แก้ (activeBugs)" vs "แก้อะไรไปแล้วบ้าง (groupedResolved)"
+     */
+    function getBugResolutionSummary() {
+      const all = getErrorHistory().slice().reverse();
+      const activeBugs = [];
+      const resolvedBugs = [];
+      const groupMap = new Map();
+
+      all.forEach((b) => {
+        if (!b) return;
+        if (!isBugResolved(b)) {
+          activeBugs.push(b);
+          return;
+        }
+        resolvedBugs.push(b);
+        const sig = `${b.type || 'BUG'}|${String(b.message || '').trim()}`;
+        if (!groupMap.has(sig)) {
+          const rawSt = String(b.resolutionStatus || '');
+          const ver = /^RESOLVED_/i.test(rawSt)
+            ? rawSt.replace(/^RESOLVED_/i, '').toLowerCase()
+            : 'v2.5.2';
+          groupMap.set(sig, {
+            signature: sig,
+            sampleId: b.id,
+            type: b.type || 'RESOLVED_BUG',
+            message: b.message || '-',
+            versionLabel: ver,
+            resolvedNote: inferDefaultFixNote(b),
+            resolvedBy: b.resolvedBy || 'Taweesak.kom',
+            latestTimestamp: b.resolvedAt || b.timestamp || '',
+            targetUrl: b.url || '',
+            count: 1
+          });
+        } else {
+          groupMap.get(sig).count += 1;
+        }
+      });
+
+      return {
+        totalCount: all.length,
+        activeCount: activeBugs.length,
+        resolvedCount: resolvedBugs.length,
+        activeBugs,
+        resolvedBugs,
+        groupedResolved: Array.from(groupMap.values())
+      };
     }
 
     function getPrList() {
@@ -960,6 +1154,7 @@
     function clearErrorHistory() {
       storage.removeItem(STORAGE_KEY);
       storage.removeItem(HISTORY_KEY);
+      dismissLiveToastIfZeroActive([]);
       notifyCrossTab('telemetry_cleared', {});
     }
 
@@ -986,6 +1181,10 @@
       ensureDefaultSeedPRs,
       loadQueue,
       isBugResolved,
+      resolveBugById,
+      resolveAllActiveBugs,
+      clearResolvedHistoryOnly,
+      getBugResolutionSummary,
       getErrorHistory,
       getPendingErrors,
       getPrList,

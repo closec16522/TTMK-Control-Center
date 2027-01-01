@@ -2917,6 +2917,33 @@ function handleEnterprisePostAction(action, payload, opSs, rootFolder) {
     };
   }
 
+  // 1.2 Mark Fixed Bug_Logs as RESOLVED & Clear Open Alert Status
+  if (action === "BUG_RESOLVE") {
+    var bSheet = opSs.getSheetByName("Bug_Logs");
+    if (!bSheet || bSheet.getLastRow() <= 1) return { success: true, updated: 0 };
+    var targetIds = {};
+    (Array.isArray(payload.bugIds) ? payload.bugIds : []).forEach(function (id) {
+      if (id) targetIds[String(id).trim()] = true;
+    });
+    var resolveAllOpen = Boolean(payload.resolveAllOpen);
+    var statusText = String(payload.resolutionStatus || "RESOLVED_V2.5.7").trim();
+    if (payload.resolvedNote) {
+      statusText = statusText + " | " + String(payload.resolvedNote).trim().slice(0, 160);
+    }
+    var bRows = bSheet.getRange(2, 1, bSheet.getLastRow() - 1, 10).getValues();
+    var updatedBugs = 0;
+    for (var br = 0; br < bRows.length; br++) {
+      var errId = String(bRows[br][0] || "").trim();
+      var curSt = String(bRows[br][9] || "OPEN").trim();
+      var isAlreadyRes = /^RESOLVED/i.test(curSt);
+      if (!isAlreadyRes && (targetIds[errId] || resolveAllOpen)) {
+        bSheet.getRange(br + 2, 10).setValue(statusText);
+        updatedBugs++;
+      }
+    }
+    return { success: true, updated: updatedBugs, resolutionStatus: statusText };
+  }
+
   // 2. PR Submission & Admin Approval Gate -> PR_Approvals
   if (action === "PR_UPSERT" || action === "PR_DECIDE") {
     var pr = payload.pr || payload;

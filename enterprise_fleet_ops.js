@@ -68,6 +68,7 @@
     dailyAlcFilter: 'pending',   // 'pending' | 'done' | 'all'
     dailyTruckFilter: 'pending', // 'pending' | 'done' | 'all'
     dailySearchQuery: '',
+    bugViewTab: 'active',        // 'active' | 'resolved' | 'all'
     activeCamStream: null,
     activeCamCallback: null
   };
@@ -694,11 +695,18 @@
       bugBtn.className = activeRuntimeBugs.length > 0
         ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 hover:bg-rose-100 border border-rose-400 dark:border-rose-700 transition'
         : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 border border-emerald-300 dark:border-emerald-700 transition';
+      bugBtn.title = activeRuntimeBugs.length > 0
+        ? `พบ Bug ค้างรอแก้ไข ${activeRuntimeBugs.length} รายการ (คลิกเพื่อดูและเคลียร์ Alert)`
+        : 'เคลียร์ Alert ที่แก้ไขแล้วครบทั้งหมด (ไม่มี Bug ค้าง)';
     }
     if (bugIcon) {
       bugIcon.className = activeRuntimeBugs.length > 0
         ? 'fa-solid fa-bug text-[11px] text-rose-600 dark:text-rose-400 animate-bounce'
-        : 'fa-solid fa-bug text-[11px] text-emerald-600 dark:text-emerald-400';
+        : 'fa-solid fa-circle-check text-[11px] text-emerald-600 dark:text-emerald-400';
+    }
+    if (activeRuntimeBugs.length === 0) {
+      const liveToast = document.getElementById('ttmkLiveErrorToastBar');
+      if (liveToast) liveToast.remove();
     }
   }
 
@@ -832,69 +840,167 @@
             </div>
           </div>
 
-          <!-- Client Error Telemetry (Bug_Logs) -->
-          <div class="lg:col-span-7 glass-panel p-4 space-y-2.5">
+          <!-- Client Error Telemetry (Bug_Logs) — Clear Active Alerts vs What Was Fixed -->
+          ${(() => {
+            const bugSummary = typeof window.TTMK_TELEMETRY.getBugResolutionSummary === 'function'
+              ? window.TTMK_TELEMETRY.getBugResolutionSummary()
+              : {
+                  totalCount: bugs.length,
+                  activeCount: bugs.filter((b) => !window.TTMK_TELEMETRY.isBugResolved(b)).length,
+                  resolvedCount: bugs.filter((b) => window.TTMK_TELEMETRY.isBugResolved(b)).length,
+                  activeBugs: bugs.filter((b) => !window.TTMK_TELEMETRY.isBugResolved(b)),
+                  resolvedBugs: bugs.filter((b) => window.TTMK_TELEMETRY.isBugResolved(b)),
+                  groupedResolved: []
+                };
+            const curBugTab = EntState.bugViewTab || 'active';
+
+            return `
+          <div class="lg:col-span-7 glass-panel p-4 space-y-3">
             <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
               <div>
-                <h4 class="font-extrabold text-xs text-slate-800 dark:text-white flex items-center gap-1.5">
-                  <i class="fa-solid fa-bug text-rose-600"></i>
-                  Bug Report Telemetry & Cloud Log Collector (ชีต Bug_Logs • สะสม ${bugs.length} | รอส่ง ${pendingQueue.length})
+                <h4 class="font-extrabold text-xs text-slate-800 dark:text-white flex items-center gap-1.5 flex-wrap">
+                  <i class="fa-solid ${bugSummary.activeCount > 0 ? 'fa-bug text-rose-600' : 'fa-shield-halved text-emerald-600'}"></i>
+                  <span>Bug Report & Alert Status (ค้างรอแก้ <b class="${bugSummary.activeCount > 0 ? 'text-rose-600' : 'text-emerald-600'}">${bugSummary.activeCount}</b> • เคลียร์/แก้แล้ว <b class="text-emerald-600">${bugSummary.groupedResolved.length} หัวข้อ</b>)</span>
                 </h4>
                 <div class="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono font-bold mt-0.5">
-                  🔄 Auto-Pull ดึงข้อมูลปัญหาผู้ใช้จาก Cloud ทุก 45 วินาที • ดึงล่าสุด: ${esc(lastPulledLabel)}
+                  🔄 Auto-Pull ทุก 45 วินาที • ดึงล่าสุด: ${esc(lastPulledLabel)} • รอซิงก์ Cloud: ${pendingQueue.length}
                 </div>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
+                ${bugSummary.activeCount > 0 ? `
+                  <button type="button" onclick="window.TTMKEnterpriseOps.resolveAllActiveBugsUI()"
+                          class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow">
+                    ✅ เคลียร์ Alert ที่แก้แล้วทั้งหมด (${bugSummary.activeCount})
+                  </button>
+                ` : ''}
                 <button type="button" onclick="window.TTMKEnterpriseOps.openUserBugReport()"
                         class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold">
                   🐞 แจ้งปัญหาใหม่
                 </button>
                 <button type="button" onclick="window.TTMKEnterpriseOps.pullCloudBugLogsNow()"
-                        class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold">
-                  🔄 ดึง Log จาก Cloud
-                </button>
-                <button type="button" onclick="window.TTMKEnterpriseOps.flushTelemetryNow()"
-                        class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold">
-                  ☁️ Sync ขึ้น Bug_Logs
+                        class="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold">
+                  🔄 ดึง Cloud
                 </button>
                 <button type="button" onclick="window.TTMKEnterpriseOps.simulateSampleError()"
                         class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/40 text-[11px] font-bold">
                   ⚡ จำลอง Error
                 </button>
-                <button type="button" onclick="window.TTMKEnterpriseOps.clearTelemetryLogs()"
-                        class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-[11px] font-bold">
-                  ล้างประวัติ
-                </button>
+                ${bugSummary.resolvedCount > 0 ? `
+                  <button type="button" onclick="window.TTMKEnterpriseOps.purgeResolvedBugsUI()"
+                          title="ล้างเฉพาะรายการที่แก้ไขแล้วออก โดยเก็บรายการที่ยังค้างไว้"
+                          class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 text-[11px] font-bold">
+                    🧹 ล้างที่แก้แล้ว
+                  </button>
+                ` : ''}
               </div>
             </div>
 
-            <div class="max-h-72 overflow-y-auto space-y-1.5 text-[11px]">
-              ${bugs.length === 0 ? `
-                <div class="p-6 text-center text-emerald-600 dark:text-emerald-400 font-bold">
-                  ✅ ระบบเสถียร ไม่พบ Runtime Error / Promise Rejection / GAS Timeout ในคิว
-                </div>
-              ` : bugs.map((b) => {
-                const isResolved = /^RESOLVED/i.test(String(b.resolutionStatus || '')) || /^QA_/.test(String(b.type || ''));
-                const resolvedVerLabel = /^RESOLVED_/i.test(String(b.resolutionStatus || ''))
-                  ? String(b.resolutionStatus).replace(/^RESOLVED_/i, '').toLowerCase()
-                  : 'v2.5.2';
-                return `
-                <div class="p-2.5 rounded-lg ${isResolved ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50' : 'bg-rose-50/60 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800'} font-mono">
-                  <div class="flex items-center justify-between gap-2 flex-wrap font-bold ${isResolved ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}">
-                    <span>[${esc(b.type)}] ${esc(b.id)}</span>
-                    <span class="flex items-center gap-1.5">
-                      <span class="px-1.5 py-0.2 rounded ${isResolved ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'} text-[9px]">${isResolved ? `✓ RESOLVED ${esc(resolvedVerLabel)}` : '🔴 LIVE ERROR'}</span>
-                      <span class="px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[9px]">${esc(b.sourceOrigin || b.platform || 'DEVICE')}</span>
-                      <span>${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
-                    </span>
+            <!-- 3 Clear Filter Tabs: What Remains vs What Was Fixed vs Full Raw Log -->
+            <div class="grid grid-cols-3 gap-1.5 text-xs">
+              <button type="button" onclick="window.TTMKEnterpriseOps.setBugViewTab('active')"
+                      class="py-2 px-2.5 rounded-xl font-extrabold transition flex items-center justify-center gap-1.5 ${curBugTab === 'active' ? (bugSummary.activeCount > 0 ? 'bg-rose-600 text-white shadow' : 'bg-emerald-600 text-white shadow') : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
+                <span>${bugSummary.activeCount > 0 ? '🔴 เหลือที่ต้องแก้' : '✅ ไม่เหลือ Bug ค้าง'}</span>
+                <span class="px-1.5 py-0.2 rounded-full bg-black/20 font-mono text-[10px]">${bugSummary.activeCount}</span>
+              </button>
+              <button type="button" onclick="window.TTMKEnterpriseOps.setBugViewTab('resolved')"
+                      class="py-2 px-2.5 rounded-xl font-extrabold transition flex items-center justify-center gap-1.5 ${curBugTab === 'resolved' ? 'bg-emerald-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
+                <span>🛠️ แก้อะไรไปแล้ว</span>
+                <span class="px-1.5 py-0.2 rounded-full bg-black/15 font-mono text-[10px]">${bugSummary.groupedResolved.length} หัวข้อ</span>
+              </button>
+              <button type="button" onclick="window.TTMKEnterpriseOps.setBugViewTab('all')"
+                      class="py-2 px-2.5 rounded-xl font-extrabold transition flex items-center justify-center gap-1.5 ${curBugTab === 'all' ? 'bg-blue-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
+                <span>📋 ประวัติทั้งหมด</span>
+                <span class="px-1.5 py-0.2 rounded-full bg-black/15 font-mono text-[10px]">${bugSummary.totalCount}</span>
+              </button>
+            </div>
+
+            <!-- Tab Content Area -->
+            <div class="max-h-72 overflow-y-auto space-y-2 text-[11px]">
+              ${curBugTab === 'active' ? (
+                bugSummary.activeCount === 0 ? `
+                  <div class="p-5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 text-center space-y-2">
+                    <div class="text-emerald-700 dark:text-emerald-300 font-extrabold text-xs sm:text-sm">
+                      ✅ เคลียร์ Alert ครบทั้งหมดแล้ว — ไม่เหลือรายการ Bug ค้างรอแก้ไข (0 รายการ)
+                    </div>
+                    <div class="text-slate-600 dark:text-slate-400 text-[11px]">
+                      รายการที่แก้ไขและเคลียร์ Alert ไปแล้วสะสม <b>${bugSummary.groupedResolved.length} หัวข้อ</b> (รวม ${bugSummary.resolvedCount} Log)
+                    </div>
+                    ${bugSummary.groupedResolved.length > 0 ? `
+                      <button type="button" onclick="window.TTMKEnterpriseOps.setBugViewTab('resolved')"
+                              class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px]">
+                        ดูสรุปว่าแก้อะไรไปแล้วบ้าง &rarr;
+                      </button>
+                    ` : ''}
                   </div>
-                  <div class="text-slate-800 dark:text-slate-200 mt-0.5 font-sans font-semibold">${esc(b.message || '-')}</div>
-                  <div class="text-[10px] text-slate-500">Reporter/Driver: ${esc(b.driverId)}${b.line ? ` • Line ${esc(b.line)}:${esc(b.col || 0)}` : ''} • Target: ${esc(b.url)}</div>
-                </div>
-              `;
-              }).join('')}
+                ` : bugSummary.activeBugs.map((b) => `
+                  <div class="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/35 border border-rose-300 dark:border-rose-800 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <span class="font-mono font-extrabold text-rose-700 dark:text-rose-300">
+                        🔴 [${esc(b.type)}] ${esc(b.id)}
+                      </span>
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-mono text-[10px] text-slate-500">${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
+                        <button type="button" onclick="window.TTMKEnterpriseOps.resolveSingleBugUI('${esc(b.id)}')"
+                                class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] shadow">
+                          ✓ แก้แล้ว / เคลียร์ Alert
+                        </button>
+                      </div>
+                    </div>
+                    <div class="text-slate-900 dark:text-white font-bold break-words">${esc(b.message || '-')}</div>
+                    <div class="text-[10px] font-mono text-slate-500 break-all">
+                      Reporter: ${esc(b.driverId || 'SYSTEM')}${b.line ? ` • Line ${esc(b.line)}:${esc(b.col || 0)}` : ''} • URL: ${esc(b.url || '-')}
+                    </div>
+                  </div>
+                `).join('')
+              ) : curBugTab === 'resolved' ? (
+                bugSummary.groupedResolved.length === 0 ? `
+                  <div class="p-6 text-center text-slate-400 font-semibold">ยังไม่มีรายการที่ทำเครื่องหมายว่าแก้ไขแล้ว</div>
+                ` : bugSummary.groupedResolved.map((g) => `
+                  <div class="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/60 space-y-1">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <span class="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                        ✅ [${esc(g.type)}] แก้ไขแล้วใน ${esc(g.versionLabel)}
+                      </span>
+                      <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
+                        เคลียร์ Alert แล้ว ×${g.count}
+                      </span>
+                    </div>
+                    <div class="text-slate-800 dark:text-slate-200 font-bold break-words">${esc(g.message)}</div>
+                    <div class="text-[11px] text-emerald-800 dark:text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded-lg font-semibold">
+                      🛠️ สิ่งที่แก้ไขไป: ${esc(g.resolvedNote)}
+                    </div>
+                  </div>
+                `).join('')
+              ) : (
+                bugs.length === 0 ? `
+                  <div class="p-6 text-center text-emerald-600 dark:text-emerald-400 font-bold">
+                    ✅ ไม่มีประวัติ Error ในระบบ
+                  </div>
+                ` : bugs.map((b) => {
+                  const isResolved = window.TTMK_TELEMETRY.isBugResolved(b);
+                  const resolvedVerLabel = /^RESOLVED_/i.test(String(b.resolutionStatus || ''))
+                    ? String(b.resolutionStatus).replace(/^RESOLVED_/i, '').toLowerCase()
+                    : 'v2.5.2';
+                  return `
+                  <div class="p-2.5 rounded-lg ${isResolved ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50' : 'bg-rose-50/60 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800'} font-mono">
+                    <div class="flex items-center justify-between gap-2 flex-wrap font-bold ${isResolved ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}">
+                      <span>[${esc(b.type)}] ${esc(b.id)}</span>
+                      <span class="flex items-center gap-1.5">
+                        <span class="px-1.5 py-0.2 rounded ${isResolved ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'} text-[9px]">${isResolved ? `✓ RESOLVED ${esc(resolvedVerLabel)}` : '🔴 LIVE ERROR'}</span>
+                        ${!isResolved ? `<button type="button" onclick="window.TTMKEnterpriseOps.resolveSingleBugUI('${esc(b.id)}')" class="px-1.5 py-0.2 rounded bg-emerald-600 text-white font-sans text-[9px]">เคลียร์</button>` : ''}
+                        <span>${esc(String(b.timestamp).slice(0, 19).replace('T', ' '))}</span>
+                      </span>
+                    </div>
+                    <div class="text-slate-800 dark:text-slate-200 mt-0.5 font-sans font-semibold break-words">${esc(b.message || '-')}</div>
+                    ${isResolved && b.resolvedNote ? `<div class="text-[10px] font-sans text-emerald-700 dark:text-emerald-400">🛠️ แก้โดย: ${esc(b.resolvedNote)}</div>` : ''}
+                  </div>
+                `;
+                }).join('')
+              )}
             </div>
           </div>
+            `;
+          })()}
         </div>
       </div>
     `;
@@ -2612,6 +2718,7 @@
     },
 
     simulateSampleError() {
+      EntState.bugViewTab = 'active';
       window.TTMK_TELEMETRY.recordError('SIMULATED_GAS_TIMEOUT', {
         message: 'Simulated timeout uploading driver 0812345678 email driver01@gmail.com photo data:image/jpeg;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
         source: 'enterprise_fleet_ops.js',
@@ -2619,6 +2726,107 @@
         col: 18
       });
       renderPrTelemetryViews();
+    },
+
+    setBugViewTab(tabMode) {
+      EntState.bugViewTab = tabMode || 'active';
+      renderPrTelemetryViews();
+    },
+
+    async resolveSingleBugUI(bugId) {
+      if (!window.TTMK_TELEMETRY || typeof window.TTMK_TELEMETRY.resolveBugById !== 'function') return;
+      let fixNote = 'ตรวจสอบและแก้ไขโค้ดเรียบร้อยแล้ว';
+      if (window.Swal) {
+        const { isConfirmed, value } = await Swal.fire({
+          title: '✅ ยืนยันว่าแก้ไขแล้ว & เคลียร์ Alert',
+          input: 'text',
+          inputLabel: 'บันทึกสั้นๆ ว่าแก้อะไรไป (จะได้ตรวจสอบย้อนหลังได้ชัดเจน)',
+          inputValue: fixNote,
+          showCancelButton: true,
+          confirmButtonColor: '#059669',
+          confirmButtonText: 'บันทึก & เคลียร์ Alert',
+          cancelButtonText: 'ยกเลิก'
+        });
+        if (!isConfirmed) return;
+        fixNote = (value || '').trim() || fixNote;
+      }
+      const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { displayName: 'Taweesak.kom' };
+      const res = window.TTMK_TELEMETRY.resolveBugById(bugId, {
+        versionTag: 'v2.5.7',
+        note: fixNote,
+        resolvedBy: sess.displayName || 'Taweesak.kom',
+        includeDuplicates: true
+      });
+      if (res.resolvedIds && res.resolvedIds.length > 0) {
+        postEnterpriseActionToGas({
+          action: 'BUG_RESOLVE',
+          bugIds: res.resolvedIds,
+          resolutionStatus: res.statusTag,
+          resolvedNote: res.note
+        });
+      }
+      renderPrTelemetryViews();
+    },
+
+    async resolveAllActiveBugsUI() {
+      if (!window.TTMK_TELEMETRY || typeof window.TTMK_TELEMETRY.resolveAllActiveBugs !== 'function') return;
+      let fixNote = 'ตรวจสอบและแก้ไขครบทุกรายการในรอบอัปเดตล่าสุดแล้ว';
+      if (window.Swal) {
+        const { isConfirmed, value } = await Swal.fire({
+          title: '✅ เคลียร์ Alert รายการที่แก้แล้วทั้งหมด?',
+          input: 'text',
+          inputLabel: 'ระบุหมายเหตุการแก้ไข (รายการทั้งหมดจะย้ายไปอยู่แท็บ "แก้อะไรไปแล้ว")',
+          inputValue: fixNote,
+          showCancelButton: true,
+          confirmButtonColor: '#059669',
+          confirmButtonText: 'เคลียร์ Alert ทั้งหมด',
+          cancelButtonText: 'ยกเลิก'
+        });
+        if (!isConfirmed) return;
+        fixNote = (value || '').trim() || fixNote;
+      }
+      const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { displayName: 'Taweesak.kom' };
+      const res = window.TTMK_TELEMETRY.resolveAllActiveBugs({
+        versionTag: 'v2.5.7',
+        note: fixNote,
+        resolvedBy: sess.displayName || 'Taweesak.kom'
+      });
+      if (res.resolvedIds && res.resolvedIds.length > 0) {
+        postEnterpriseActionToGas({
+          action: 'BUG_RESOLVE',
+          bugIds: res.resolvedIds,
+          resolveAllOpen: true,
+          resolutionStatus: res.statusTag,
+          resolvedNote: res.note
+        });
+      }
+      EntState.bugViewTab = 'resolved';
+      renderPrTelemetryViews();
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'success',
+          title: `เคลียร์ Alert สำเร็จ (${res.resolvedCount} รายการ)`,
+          text: 'ย้ายไปสรุปในแท็บ "🛠️ แก้อะไรไปแล้ว" เรียบร้อยแล้ว • ยอด Bug ค้างปัจจุบัน = 0',
+          timer: 2000,
+          showConfirmButton: false
+        });
+      }
+    },
+
+    purgeResolvedBugsUI() {
+      if (!window.TTMK_TELEMETRY || typeof window.TTMK_TELEMETRY.clearResolvedHistoryOnly !== 'function') return;
+      const r = window.TTMK_TELEMETRY.clearResolvedHistoryOnly();
+      EntState.bugViewTab = 'active';
+      renderPrTelemetryViews();
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'info',
+          title: `ล้างประวัติที่แก้แล้วออก ${r.removedCount} รายการ`,
+          text: `คงเหลือรายการที่ยังค้างรอแก้ไข ${r.remainingActiveCount} รายการ`,
+          timer: 1800,
+          showConfirmButton: false
+        });
+      }
     },
 
     async flushTelemetryNow() {
@@ -3962,7 +4170,7 @@
       updatePrTopbarBadges();
       injectOverviewQuarterlyStatusBanner();
       const topic = ev && ev.detail && ev.detail.topic;
-      if (topic === 'telemetry_pulled' || topic === 'bug_recorded' || topic === 'pr_updated' || topic === 'pr_decided') {
+      if (topic === 'telemetry_pulled' || topic === 'bug_recorded' || topic === 'bug_resolved' || topic === 'telemetry_cleared' || topic === 'pr_updated' || topic === 'pr_decided') {
         renderPrTelemetryViews();
       } else if (topic === 'reward_catalog_updated' || topic === 'point_rules_updated' || topic === 'points_updated' || topic === 'redemption_updated') {
         renderDriverRewardsTab();

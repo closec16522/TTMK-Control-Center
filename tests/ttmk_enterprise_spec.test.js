@@ -747,6 +747,61 @@ test('7.5 Manual Bonus supports Driver/Vehicle ERP selection & Route_Plans /file
   assert.ok(mobCss.includes('.swal2-popup'));
 });
 
+test('7.6 Bug Report clears fixed Alerts, groups what was fixed, and preserves remaining active bugs', () => {
+  TTMK_TELEMETRY.clearErrorHistory();
+
+  // Record 2 duplicate occurrences of Bug A (to be fixed) and 1 occurrence of Bug B (remaining unfixed)
+  const a1 = TTMK_TELEMETRY.recordError('WINDOW_ERROR', {
+    id: 'ERR-TEST-FIX-A1',
+    timestamp: '2027-01-16T08:00:00.000Z',
+    message: 'TypeError: sample bug A',
+    skipCloudQueue: true
+  });
+  TTMK_TELEMETRY.recordError('WINDOW_ERROR', {
+    id: 'ERR-TEST-FIX-A2',
+    timestamp: '2027-01-16T08:01:00.000Z',
+    message: 'TypeError: sample bug A',
+    skipCloudQueue: true
+  });
+  TTMK_TELEMETRY.recordError('PROMISE_REJECTION', {
+    id: 'ERR-TEST-REMAIN-B1',
+    timestamp: '2027-01-16T08:02:00.000Z',
+    message: 'Timeout: remaining bug B',
+    skipCloudQueue: true
+  });
+
+  let sum = TTMK_TELEMETRY.getBugResolutionSummary();
+  assert.strictEqual(sum.activeCount, 3);
+  assert.strictEqual(sum.resolvedCount, 0);
+
+  // Resolving A1 clears Alert for A1 + duplicate A2 with fix note, leaving only B1 active!
+  const res = TTMK_TELEMETRY.resolveBugById(a1.id, {
+    versionTag: 'v2.5.7',
+    note: 'เพิ่ม null-check ป้องกัน TypeError แล้ว'
+  });
+  assert.strictEqual(res.resolvedCount, 2);
+
+  sum = TTMK_TELEMETRY.getBugResolutionSummary();
+  assert.strictEqual(sum.activeCount, 1, 'Only unfixed Bug B1 must remain in Active Alerts');
+  assert.strictEqual(sum.activeBugs[0].id, 'ERR-TEST-REMAIN-B1');
+  assert.strictEqual(sum.resolvedCount, 2);
+  assert.strictEqual(sum.groupedResolved.length, 1, 'Duplicate fixed alerts must group into 1 summary topic');
+  assert.strictEqual(sum.groupedResolved[0].count, 2);
+  assert.ok(sum.groupedResolved[0].resolvedNote.includes('null-check'));
+
+  // Purging resolved history removes ONLY resolved items and keeps unfixed B1 intact!
+  const purged = TTMK_TELEMETRY.clearResolvedHistoryOnly();
+  assert.strictEqual(purged.removedCount, 2);
+  assert.strictEqual(purged.remainingActiveCount, 1);
+  assert.strictEqual(TTMK_TELEMETRY.getBugResolutionSummary().activeCount, 1);
+
+  // Finally resolving all remaining active bugs drops Active Alerts to 0
+  const allRes = TTMK_TELEMETRY.resolveAllActiveBugs({ versionTag: 'v2.5.7', note: 'แก้ครบทุกข้อแล้ว' });
+  assert.strictEqual(allRes.resolvedCount, 1);
+  assert.strictEqual(TTMK_TELEMETRY.getBugResolutionSummary().activeCount, 0);
+  TTMK_TELEMETRY.clearErrorHistory();
+});
+
 (async () => {
   for (const t of testQueue) {
     await t.fn();
