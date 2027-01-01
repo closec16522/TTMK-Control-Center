@@ -690,6 +690,22 @@ test('7.3 Inline Reward/Stock editors, 2-way ERP Driver-Vehicle sync, Odometer=0
   assert.ok(mobWiz.includes('camera-unmirrored') && mobCss.includes('grid-template-columns: repeat(3, minmax(0, 1fr))'));
 });
 
+test('7.4 Dashboard Daily Alcohol & Truck Inspection Compliance Cards mount & compute done vs pending rosters', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const ccHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const entOps = fs.readFileSync(path.join(rootDir, 'enterprise_fleet_ops.js'), 'utf8');
+
+  assert.strictEqual((ccHtml.match(/id="entDailyComplianceMount"/g) || []).length, 1, 'Overview Dashboard must contain exactly 1 #entDailyComplianceMount');
+  assert.ok(ccHtml.includes('renderDailyComplianceDashboard()'), 'renderAllTables must refresh daily compliance dashboard');
+  assert.ok(
+    entOps.includes('computeDailyComplianceSummary') &&
+    entOps.includes('setDailyComplianceDate') &&
+    entOps.includes('setDailyAlcFilter') &&
+    entOps.includes('setDailyTruckFilter'),
+    'enterprise_fleet_ops.js must expose daily alcohol & truck compliance summary and filter controls'
+  );
+});
+
 (async () => {
   for (const t of testQueue) {
     await t.fn();

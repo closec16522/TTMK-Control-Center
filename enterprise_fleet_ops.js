@@ -62,9 +62,76 @@
     editingRewardId: '',
     rewardDraftPhoto: '',
     rewardManageUnlocked: true,
+    dailyComplianceDate: '',
+    dailyAlcFilter: 'pending',   // 'pending' | 'done' | 'all'
+    dailyTruckFilter: 'pending', // 'pending' | 'done' | 'all'
+    dailySearchQuery: '',
     activeCamStream: null,
     activeCamCallback: null
   };
+
+  function getLocalTodayIso() {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function toCanonicalLogDateIso(rawVal) {
+    if (!rawVal) return '';
+    if (typeof window.parseInspectionDateInfo === 'function') {
+      const info = window.parseInspectionDateInfo(rawVal);
+      if (info && info.year && info.month && info.day) {
+        const y = info.year > 2400 ? info.year - 543 : info.year;
+        return `${y}-${String(info.month).padStart(2, '0')}-${String(info.day).padStart(2, '0')}`;
+      }
+    }
+    const str = String(rawVal).trim();
+    const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (dmy) {
+      let y = parseInt(dmy[3], 10);
+      if (y > 2400) y -= 543;
+      return `${y}-${String(parseInt(dmy[2], 10)).padStart(2, '0')}-${String(parseInt(dmy[1], 10)).padStart(2, '0')}`;
+    }
+    const ymd = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (ymd) {
+      let y = parseInt(ymd[1], 10);
+      if (y > 2400) y -= 543;
+      return `${y}-${String(parseInt(ymd[2], 10)).padStart(2, '0')}-${String(parseInt(ymd[3], 10)).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  function extractLogTimeShort(rawVal) {
+    const s = String(rawVal || '').trim();
+    const m = s.match(/(\d{1,2}:\d{2}(?::\d{2})?)/);
+    return m ? m[1].slice(0, 5) + ' น.' : '';
+  }
+
+  function cleanPersonKeyEnt(name) {
+    return String(name || '')
+      .replace(/^(นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*/g, '')
+      .replace(/\(.*?\)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function getLatestLogDateIsoFallback() {
+    let latest = '';
+    const scan = (arr) => {
+      (arr || []).forEach((l) => {
+        const iso = toCanonicalLogDateIso((l && (l.date || l.timestamp)) || '');
+        if (iso && iso > latest) latest = iso;
+      });
+    };
+    if (typeof appState !== 'undefined' && appState) {
+      scan(appState.alcoholLogs);
+      scan(appState.truckLogs);
+    }
+    return latest || getLocalTodayIso();
+  }
 
   function getEnterpriseGasEndpoint() {
     if (window.TTMK_TELEMETRY && typeof window.TTMK_TELEMETRY.getTelemetryEndpoint === 'function') {
@@ -1217,6 +1284,481 @@
                   class="px-3 py-1.5 rounded-lg ${gate.allowed ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-rose-600 text-white'} text-xs font-extrabold">
             🛡️ PR Gate ${gate.allowed ? 'Ready' : `(HIGH รอ ${gate.pendingHighCount})`}
           </button>
+        </div>
+      </div>
+    `;
+    renderDailyComplianceDashboard();
+  }
+
+  function computeDailyComplianceSummary(targetDateIso) {
+    const dateIso = targetDateIso || EntState.dailyComplianceDate || getLocalTodayIso();
+    const rawDrivers = (typeof appState !== 'undefined' && Array.isArray(appState.drivers) && appState.drivers.length > 0)
+      ? appState.drivers
+      : getDriversDirectory();
+    const rawVehicles = (typeof appState !== 'undefined' && Array.isArray(appState.vehicles) && appState.vehicles.length > 0)
+      ? appState.vehicles
+      : getFleetVehicles();
+
+    const activeDrivers = rawDrivers.filter((d) => String(d.status || 'ACTIVE').toUpperCase() !== 'INACTIVE');
+    const maintVehicles = rawVehicles.filter((v) => String(v.status || '') === 'ซ่อมบำรุง');
+    const activeVehicles = rawVehicles.filter((v) => String(v.status || '') !== 'ซ่อมบำรุง');
+
+    const dayAlcLogs = ((typeof appState !== 'undefined' && appState.alcoholLogs) || [])
+      .filter((l) => toCanonicalLogDateIso(l && (l.date || l.timestamp)) === dateIso);
+    const dayTruckLogs = ((typeof appState !== 'undefined' && appState.truckLogs) || [])
+      .filter((l) => toCanonicalLogDateIso(l && (l.date || l.timestamp)) === dateIso);
+
+    // Build phone lookup by driverId / normalized name
+    const phoneByDrvKey = new Map();
+    activeDrivers.forEach((d) => {
+      const id = String(d.driverId || d.id || '').trim().toUpperCase();
+      const nm = cleanPersonKeyEnt(d.driverName || d.name);
+      const ph = String(d.phone || '').trim();
+      if (id && ph) phoneByDrvKey.set('ID:' + id, ph);
+      if (nm && ph) phoneByDrvKey.set('NM:' + nm, ph);
+    });
+
+    // 1. Alcohol Compliance per Active Driver
+    const matchedAlcLogSet = new Set();
+    const driverRows = activeDrivers.map((d) => {
+      const id = String(d.driverId || d.id || '').trim().toUpperCase();
+      const name = String(d.driverName || d.name || id).trim();
+      const nameKey = cleanPersonKeyEnt(name);
+      const phone = String(d.phone || '').replace(/[^0-9]/g, '');
+      const plate = String(d.vehiclePlate || d.plate || '-').trim();
+
+      const myLogs = dayAlcLogs.filter((l) => {
+        const lid = String(l.driverId || '').trim().toUpperCase();
+        if (id && lid && lid === id) return true;
+        const lnm = cleanPersonKeyEnt(l.driverName);
+        if (nameKey && lnm && (lnm === nameKey || lnm.includes(nameKey) || nameKey.includes(lnm))) return true;
+        const lph = String(l.phone || '').replace(/[^0-9]/g, '');
+        if (phone && phone.length >= 9 && lph && lph.slice(-9) === phone.slice(-9)) return true;
+        return false;
+      });
+      myLogs.forEach((ml) => matchedAlcLogSet.add(ml));
+
+      const latest = myLogs[0] || null;
+      const isPass = latest
+        ? (latest.status === 'ผ่าน' || Number(latest.alcoholValue || 0) === 0) &&
+          !String(latest.overallStatus || '').includes('ไม่ผ่าน')
+        : false;
+      return {
+        driverId: id,
+        driverName: name,
+        vehiclePlate: plate,
+        phone: d.phone || '',
+        done: myLogs.length > 0,
+        roundsCount: myLogs.length,
+        isPass,
+        latestTime: latest ? extractLogTimeShort(latest.timestamp || latest.time) : '',
+        alcoholValue: latest ? Number(latest.alcoholValue || 0).toFixed(2) : '',
+        bpText: latest && latest.bpSys ? `${latest.bpSys}/${latest.bpDia}` : ''
+      };
+    });
+
+    // Include any walk-in / extra driver who logged alcohol today but wasn't in master array yet
+    const extraSeenNames = new Set();
+    dayAlcLogs.forEach((l) => {
+      if (matchedAlcLogSet.has(l)) return;
+      const nmKey = cleanPersonKeyEnt(l.driverName || l.driverId);
+      if (!nmKey || extraSeenNames.has(nmKey)) return;
+      extraSeenNames.add(nmKey);
+      const isPass = (l.status === 'ผ่าน' || Number(l.alcoholValue || 0) === 0);
+      driverRows.push({
+        driverId: String(l.driverId || 'EXTRA').trim().toUpperCase(),
+        driverName: String(l.driverName || l.driverId || 'พขร. เสริม').trim(),
+        vehiclePlate: String(l.vehiclePlate || '-').trim(),
+        phone: String(l.phone || '').trim(),
+        done: true,
+        roundsCount: 1,
+        isPass,
+        latestTime: extractLogTimeShort(l.timestamp || l.time),
+        alcoholValue: Number(l.alcoholValue || 0).toFixed(2),
+        bpText: l.bpSys ? `${l.bpSys}/${l.bpDia}` : ''
+      });
+    });
+
+    // 2. Truck 6-Wheel Inspection Compliance per Active Vehicle
+    const vehicleRows = activeVehicles.map((v) => {
+      const plate = String(v.plate || '').trim();
+      const fullPlate = `${plate}${v.province ? ' ' + v.province : ''}`.trim();
+      const pKey = canonicalPlateKeyEnt(plate);
+      const drvId = String(v.driverId || '').trim().toUpperCase();
+      const drvName = String(v.driver && v.driver !== '-' ? v.driver : (v.driverName || 'รอจัด พขร.')).trim();
+      const drvNameKey = drvName !== 'รอจัด พขร.' ? cleanPersonKeyEnt(drvName) : '';
+      const phone = (drvId && phoneByDrvKey.get('ID:' + drvId)) || (drvNameKey && phoneByDrvKey.get('NM:' + drvNameKey)) || '';
+
+      const myTruckLogs = dayTruckLogs.filter((l) => {
+        const lpKey = canonicalPlateKeyEnt(l.vehiclePlate);
+        if (pKey && lpKey && (lpKey === pKey || lpKey.includes(pKey) || pKey.includes(lpKey))) return true;
+        const lnm = cleanPersonKeyEnt(l.driverName);
+        if (drvNameKey && lnm && lnm === drvNameKey && !lpKey) return true;
+        return false;
+      });
+
+      const latest = myTruckLogs[0] || null;
+      const isPass = latest
+        ? (!latest.status || String(latest.status).includes('ผ่าน') || String(latest.status).includes('พร้อม'))
+        : false;
+      return {
+        fleetId: String(v.fleetId || '').trim(),
+        plate,
+        fullPlate: fullPlate || plate,
+        fuelType: v.fuelType === 'EV' || String(v.type || '').includes('EV') ? 'EV' : 'ดีเซล',
+        driverId: drvId,
+        driverName: drvName,
+        phone,
+        done: myTruckLogs.length > 0,
+        roundsCount: myTruckLogs.length,
+        isPass,
+        latestTime: latest ? extractLogTimeShort(latest.timestamp) : '',
+        mileage: latest && latest.mileage && latest.mileage !== '-' ? String(latest.mileage) : '',
+        inspectorName: latest && latest.driverName ? String(latest.driverName) : drvName,
+        statusLabel: latest ? String(latest.status || 'พร้อมใช้งาน') : ''
+      };
+    });
+
+    const alcDone = driverRows.filter((r) => r.done);
+    const alcPending = driverRows.filter((r) => !r.done);
+    const trkDone = vehicleRows.filter((r) => r.done);
+    const trkPending = vehicleRows.filter((r) => !r.done);
+
+    return {
+      dateIso,
+      latestAvailableIso: getLatestLogDateIsoFallback(),
+      alcohol: {
+        total: driverRows.length,
+        doneCount: alcDone.length,
+        pendingCount: alcPending.length,
+        passCount: alcDone.filter((r) => r.isPass).length,
+        failCount: alcDone.filter((r) => !r.isPass).length,
+        totalLogsCount: dayAlcLogs.length,
+        pct: driverRows.length > 0 ? Math.round((alcDone.length / driverRows.length) * 100) : 0,
+        rows: driverRows
+      },
+      truck: {
+        total: vehicleRows.length,
+        maintCount: maintVehicles.length,
+        doneCount: trkDone.length,
+        pendingCount: trkPending.length,
+        passCount: trkDone.filter((r) => r.isPass).length,
+        defectCount: trkDone.filter((r) => !r.isPass).length,
+        totalLogsCount: dayTruckLogs.length,
+        pct: vehicleRows.length > 0 ? Math.round((trkDone.length / vehicleRows.length) * 100) : 0,
+        rows: vehicleRows
+      }
+    };
+  }
+
+  function formatThaiDateReadable(isoStr) {
+    if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return isoStr || '-';
+    const [y, m, d] = isoStr.split('-').map(Number);
+    const months = ['', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+    return `${d} ${months[m] || m} ${y + 543}`;
+  }
+
+  function renderDailyComplianceDashboard() {
+    const mount = document.getElementById('entDailyComplianceMount');
+    if (!mount) return;
+    if (!EntState.dailyComplianceDate) {
+      EntState.dailyComplianceDate = getLocalTodayIso();
+    }
+
+    const todayIso = getLocalTodayIso();
+    const sum = computeDailyComplianceSummary(EntState.dailyComplianceDate);
+    const q = String(EntState.dailySearchQuery || '').trim().toLowerCase();
+    const isToday = sum.dateIso === todayIso;
+
+    const filterAlcRows = sum.alcohol.rows.filter((r) => {
+      if (EntState.dailyAlcFilter === 'pending' && r.done) return false;
+      if (EntState.dailyAlcFilter === 'done' && !r.done) return false;
+      if (q) {
+        const hay = `${r.driverId} ${r.driverName} ${r.vehiclePlate} ${r.phone}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const filterTruckRows = sum.truck.rows.filter((r) => {
+      if (EntState.dailyTruckFilter === 'pending' && r.done) return false;
+      if (EntState.dailyTruckFilter === 'done' && !r.done) return false;
+      if (q) {
+        const hay = `${r.fleetId} ${r.fullPlate} ${r.driverName} ${r.driverId} ${r.phone}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    mount.innerHTML = `
+      <div class="space-y-3.5">
+        <!-- Daily Compliance Control Bar -->
+        <div class="glass-panel p-3.5 flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-indigo-600">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm shadow">
+              <i class="fa-solid fa-user-check"></i>
+            </div>
+            <div>
+              <h3 class="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                <span>ติดตามผู้ดำเนินการตรวจแอลกอฮอล์ & ตรวจสภาพรถรายวัน</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold ${isToday ? 'bg-blue-600 text-white' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'}">
+                  📅 ${esc(formatThaiDateReadable(sum.dateIso))}${isToday ? ' (วันนี้)' : ''}
+                </span>
+              </h3>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                เช็กแบบ Real-time ว่าวันไหนใครตรวจแล้ว / ใครยังไม่ตรวจ พร้อมเบอร์โทรกดติดตามได้ทันที
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap text-xs">
+            <button type="button" onclick="window.TTMKEnterpriseOps.stepDailyComplianceDate(-1)"
+                    title="วันก่อนหน้า"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 border border-slate-300 dark:border-slate-700 font-bold">
+              <i class="fa-solid fa-chevron-left"></i>
+            </button>
+            <input type="date" value="${esc(sum.dateIso)}"
+                   onchange="window.TTMKEnterpriseOps.setDailyComplianceDate(this.value)"
+                   class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono font-bold text-xs">
+            <button type="button" onclick="window.TTMKEnterpriseOps.stepDailyComplianceDate(1)"
+                    title="วันถัดไป"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 border border-slate-300 dark:border-slate-700 font-bold">
+              <i class="fa-solid fa-chevron-right"></i>
+            </button>
+            <button type="button" onclick="window.TTMKEnterpriseOps.setDailyComplianceDate('${esc(todayIso)}')"
+                    class="px-2.5 py-1.5 rounded-lg ${isToday ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700'} font-extrabold">
+              📍 วันนี้
+            </button>
+            ${sum.latestAvailableIso && sum.latestAvailableIso !== sum.dateIso ? `
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyComplianceDate('${esc(sum.latestAvailableIso)}')"
+                      class="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-400/40 font-extrabold">
+                📅 วันที่มีข้อมูลล่าสุด (${esc(formatThaiDateReadable(sum.latestAvailableIso))})
+              </button>
+            ` : ''}
+            <div class="relative">
+              <input type="text" value="${esc(EntState.dailySearchQuery)}"
+                     placeholder="ค้นหาชื่อ พขร. / ทะเบียน..."
+                     oninput="window.TTMKEnterpriseOps.setDailyComplianceSearch(this.value)"
+                     class="w-40 sm:w-48 pl-7 pr-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold">
+              <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px] absolute left-2.5 top-2.5"></i>
+            </div>
+          </div>
+        </div>
+
+        <!-- Two Side-by-Side Cards: Alcohol Check vs 6-Wheel Truck Inspection -->
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+
+          <!-- CARD 1: DAILY ALCOHOL CHECK COMPLIANCE -->
+          <div class="glass-panel p-4 space-y-3 border-t-4 ${sum.alcohol.pendingCount > 0 ? 'border-t-rose-500' : 'border-t-emerald-500'}">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <div class="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center text-base">
+                  <i class="fa-solid fa-wine-bottle"></i>
+                </div>
+                <div>
+                  <h4 class="font-extrabold text-sm text-slate-900 dark:text-white">
+                    1. สถานะตรวจวัดแอลกอฮอล์รายวัน (พขร.)
+                  </h4>
+                  <div class="text-[11px] text-slate-500">
+                    บันทึกส่งตรวจรวม ${sum.alcohol.totalLogsCount} รอบ • ความคืบหน้า <b>${sum.alcohol.pct}%</b>
+                  </div>
+                </div>
+              </div>
+              <button type="button" onclick="switchTab('alcohol-logs')"
+                      class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-extrabold">
+                ดูตารางเต็ม &rarr;
+              </button>
+            </div>
+
+            <!-- 3 Summary Metric Boxes -->
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="p-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                <div class="text-[11px] font-bold text-slate-500">พขร. ทั้งหมด</div>
+                <div class="text-xl font-extrabold text-slate-900 dark:text-white font-digital mt-0.5">${sum.alcohol.total}</div>
+                <div class="text-[10px] text-slate-400">คน (ACTIVE)</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                <div class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">✅ ตรวจแล้ว</div>
+                <div class="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 font-digital mt-0.5">${sum.alcohol.doneCount}</div>
+                <div class="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  ผ่าน ${sum.alcohol.passCount}${sum.alcohol.failCount > 0 ? ` • ไม่ผ่าน ${sum.alcohol.failCount}` : ''} คน
+                </div>
+              </div>
+              <div class="p-2.5 rounded-xl ${sum.alcohol.pendingCount > 0 ? 'bg-rose-500/15 border border-rose-500/40' : 'bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700'}">
+                <div class="text-[11px] font-bold ${sum.alcohol.pendingCount > 0 ? 'text-rose-700 dark:text-rose-300' : 'text-slate-500'}">🚨 ยังไม่ตรวจ</div>
+                <div class="text-xl font-extrabold ${sum.alcohol.pendingCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'} font-digital mt-0.5">${sum.alcohol.pendingCount}</div>
+                <div class="text-[10px] ${sum.alcohol.pendingCount > 0 ? 'text-rose-600 dark:text-rose-300 font-bold' : 'text-slate-400'}">
+                  ${sum.alcohol.pendingCount > 0 ? 'ต้องติดตามก่อนออกรถ' : 'ตรวจครบ 100%'}
+                </div>
+              </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-300 ${sum.alcohol.pct >= 100 ? 'bg-emerald-500' : 'bg-sky-500'}"
+                   style="width:${Math.min(100, sum.alcohol.pct)}%"></div>
+            </div>
+
+            <!-- Filter Switch Pills -->
+            <div class="grid grid-cols-3 gap-1.5 text-xs">
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyAlcFilter('pending')"
+                      class="py-1.5 px-2 rounded-lg font-extrabold transition ${EntState.dailyAlcFilter === 'pending' ? 'bg-rose-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                🚨 ยังไม่ตรวจ (${sum.alcohol.pendingCount})
+              </button>
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyAlcFilter('done')"
+                      class="py-1.5 px-2 rounded-lg font-extrabold transition ${EntState.dailyAlcFilter === 'done' ? 'bg-emerald-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                ✅ ตรวจแล้ว (${sum.alcohol.doneCount})
+              </button>
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyAlcFilter('all')"
+                      class="py-1.5 px-2 rounded-lg font-extrabold transition ${EntState.dailyAlcFilter === 'all' ? 'bg-blue-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                ทั้งหมด (${sum.alcohol.total})
+              </button>
+            </div>
+
+            <!-- Driver Roster List -->
+            <div class="max-h-64 overflow-y-auto space-y-1.5 pr-0.5 text-xs">
+              ${filterAlcRows.length === 0 ? `
+                <div class="py-6 text-center text-slate-400 font-semibold">
+                  ${EntState.dailyAlcFilter === 'pending' && sum.alcohol.pendingCount === 0
+                    ? '🎉 พนักงานขับรถส่งผลตรวจแอลกอฮอล์ครบทุกคนแล้ว!'
+                    : 'ไม่พบรายชื่อตามตัวกรองที่เลือก'}
+                </div>
+              ` : filterAlcRows.map((r) => `
+                <div class="p-2.5 rounded-xl border ${r.done ? (r.isPass ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-rose-300 bg-rose-50/60 dark:bg-rose-950/30') : 'border-rose-200 dark:border-rose-900/60 bg-slate-50 dark:bg-slate-900/60'} flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-slate-900 dark:text-white truncate">
+                      <span class="font-mono text-blue-600 dark:text-sky-400">${esc(r.driverId)}</span> • ${esc(r.driverName)}
+                    </div>
+                    <div class="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+                      <span>🚚 ทะเบียน: <b>${esc(r.vehiclePlate || '-')}</b></span>
+                      ${r.phone ? `<a href="tel:${esc(r.phone)}" class="text-blue-600 dark:text-sky-400 font-mono font-bold hover:underline"><i class="fa-solid fa-phone text-[9px]"></i> ${esc(r.phone)}</a>` : ''}
+                    </div>
+                  </div>
+                  <div class="shrink-0 text-right">
+                    ${r.done ? `
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${r.isPass ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}">
+                        ${r.isPass ? `✓ ผ่าน (${esc(r.alcoholValue)} mg%)` : `✗ ไม่ผ่าน (${esc(r.alcoholValue)} mg%)`}
+                      </span>
+                      <div class="text-[10px] text-slate-500 mt-0.5 font-mono">
+                        ${r.roundsCount > 1 ? `${r.roundsCount} รอบ • ` : ''}${esc(r.latestTime)}${r.bpText ? ` • BP ${esc(r.bpText)}` : ''}
+                      </div>
+                    ` : `
+                      <span class="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-400/40 text-[10px] font-extrabold">
+                        ⏳ ยังไม่ตรวจ
+                      </span>
+                    `}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- CARD 2: DAILY 6-WHEEL TRUCK INSPECTION COMPLIANCE -->
+          <div class="glass-panel p-4 space-y-3 border-t-4 ${sum.truck.pendingCount > 0 ? 'border-t-amber-500' : 'border-t-emerald-500'}">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <div class="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center text-base">
+                  <i class="fa-solid fa-truck-front"></i>
+                </div>
+                <div>
+                  <h4 class="font-extrabold text-sm text-slate-900 dark:text-white">
+                    2. สถานะตรวจสภาพรถ 6 ล้อรายวัน (F-CAM-032_r3)
+                  </h4>
+                  <div class="text-[11px] text-slate-500">
+                    ความคืบหน้า <b>${sum.truck.pct}%</b>${sum.truck.maintCount > 0 ? ` • (ไม่นับรถซ่อมบำรุง ${sum.truck.maintCount} คัน)` : ''}
+                  </div>
+                </div>
+              </div>
+              <button type="button" onclick="switchTab('truck-logs')"
+                      class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-[11px] font-extrabold">
+                ดูใบตรวจรถ &rarr;
+              </button>
+            </div>
+
+            <!-- 3 Summary Metric Boxes -->
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="p-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                <div class="text-[11px] font-bold text-slate-500">รถที่ต้องตรวจ</div>
+                <div class="text-xl font-extrabold text-slate-900 dark:text-white font-digital mt-0.5">${sum.truck.total}</div>
+                <div class="text-[10px] text-slate-400">คัน (พร้อมวิ่งงาน)</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                <div class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">✅ ตรวจรถแล้ว</div>
+                <div class="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 font-digital mt-0.5">${sum.truck.doneCount}</div>
+                <div class="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  ปกติ ${sum.truck.passCount}${sum.truck.defectCount > 0 ? ` • แจ้งซ่อม ${sum.truck.defectCount}` : ''} คัน
+                </div>
+              </div>
+              <div class="p-2.5 rounded-xl ${sum.truck.pendingCount > 0 ? 'bg-amber-500/15 border border-amber-500/40' : 'bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700'}">
+                <div class="text-[11px] font-bold ${sum.truck.pendingCount > 0 ? 'text-amber-800 dark:text-amber-300' : 'text-slate-500'}">🚨 ยังไม่ตรวจรถ</div>
+                <div class="text-xl font-extrabold ${sum.truck.pendingCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600'} font-digital mt-0.5">${sum.truck.pendingCount}</div>
+                <div class="text-[10px] ${sum.truck.pendingCount > 0 ? 'text-amber-700 dark:text-amber-300 font-bold' : 'text-slate-400'}">
+                  ${sum.truck.pendingCount > 0 ? 'รอส่งใบตรวจก่อนออกรถ' : 'ตรวจครบทุกคัน 100%'}
+                </div>
+              </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-300 ${sum.truck.pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500'}"
+                   style="width:${Math.min(100, sum.truck.pct)}%"></div>
+            </div>
+
+            <!-- Filter Switch Pills -->
+            <div class="grid grid-cols-3 gap-1.5 text-xs">
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyTruckFilter('pending')"
+                      class="py-1.5 px-2 rounded-lg font-extrabold transition ${EntState.dailyTruckFilter === 'pending' ? 'bg-amber-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                🚨 ยังไม่ตรวจ (${sum.truck.pendingCount})
+              </button>
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyTruckFilter('done')"
+                      class="py-1.5 px-2 rounded-lg font-extrabold transition ${EntState.dailyTruckFilter === 'done' ? 'bg-emerald-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                ✅ ตรวจแล้ว (${sum.truck.doneCount})
+              </button>
+              <button type="button" onclick="window.TTMKEnterpriseOps.setDailyTruckFilter('all')"
+                      class="py-1.5 px-2 rounded-lg font-extrabold transition ${EntState.dailyTruckFilter === 'all' ? 'bg-blue-600 text-white shadow' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                ทั้งหมด (${sum.truck.total})
+              </button>
+            </div>
+
+            <!-- Vehicle Roster List -->
+            <div class="max-h-64 overflow-y-auto space-y-1.5 pr-0.5 text-xs">
+              ${filterTruckRows.length === 0 ? `
+                <div class="py-6 text-center text-slate-400 font-semibold">
+                  ${EntState.dailyTruckFilter === 'pending' && sum.truck.pendingCount === 0
+                    ? '🎉 รถบรรทุก 6 ล้อผ่านการตรวจสภาพครบทุกคันแล้ว!'
+                    : 'ไม่พบรายการรถตามตัวกรองที่เลือก'}
+                </div>
+              ` : filterTruckRows.map((r) => `
+                <div class="p-2.5 rounded-xl border ${r.done ? (r.isPass ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-rose-300 bg-rose-50/60 dark:bg-rose-950/30') : 'border-amber-200 dark:border-amber-900/60 bg-slate-50 dark:bg-slate-900/60'} flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-slate-900 dark:text-white truncate">
+                      <span>🚛 ${esc(r.fullPlate)}</span>
+                      ${r.fleetId ? `<span class="ml-1 px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 font-mono text-[10px]">${esc(r.fleetId)} • ${esc(r.fuelType)}</span>` : ''}
+                    </div>
+                    <div class="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+                      <span>👤 พขร.: <b>${esc(r.driverName)}</b>${r.driverId ? ` (${esc(r.driverId)})` : ''}</span>
+                      ${r.phone ? `<a href="tel:${esc(r.phone)}" class="text-blue-600 dark:text-sky-400 font-mono font-bold hover:underline"><i class="fa-solid fa-phone text-[9px]"></i> ${esc(r.phone)}</a>` : ''}
+                    </div>
+                  </div>
+                  <div class="shrink-0 text-right">
+                    ${r.done ? `
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${r.isPass ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}">
+                        ${r.isPass ? '✓ ตรวจแล้ว (พร้อมวิ่ง)' : `⚠️ ${esc(r.statusLabel)}`}
+                      </span>
+                      <div class="text-[10px] text-slate-500 mt-0.5 font-mono">
+                        ${esc(r.latestTime)}${r.mileage ? ` • ไมล์ ${esc(r.mileage)}` : ''}
+                      </div>
+                    ` : `
+                      <span class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/40 text-[10px] font-extrabold">
+                        ⏳ ยังไม่ตรวจรถ
+                      </span>
+                    `}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
         </div>
       </div>
     `;
@@ -2611,6 +3153,39 @@
       renderQuarterlyAuditTab();
       renderDriverRewardsTab();
       injectOverviewQuarterlyStatusBanner();
+      renderDailyComplianceDashboard();
+    },
+
+    renderDailyComplianceDashboard,
+    computeDailyComplianceSummary,
+
+    setDailyComplianceDate(isoDate) {
+      if (!isoDate) return;
+      EntState.dailyComplianceDate = isoDate;
+      renderDailyComplianceDashboard();
+    },
+
+    stepDailyComplianceDate(deltaDays) {
+      const cur = EntState.dailyComplianceDate || getLocalTodayIso();
+      const [y, m, d] = cur.split('-').map(Number);
+      const dt = new Date(y, (m || 1) - 1, (d || 1) + (Number(deltaDays) || 0));
+      EntState.dailyComplianceDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      renderDailyComplianceDashboard();
+    },
+
+    setDailyAlcFilter(mode) {
+      EntState.dailyAlcFilter = mode;
+      renderDailyComplianceDashboard();
+    },
+
+    setDailyTruckFilter(mode) {
+      EntState.dailyTruckFilter = mode;
+      renderDailyComplianceDashboard();
+    },
+
+    setDailyComplianceSearch(q) {
+      EntState.dailySearchQuery = String(q || '');
+      renderDailyComplianceDashboard();
     },
 
     openRewardEditorModal(rewardId) {

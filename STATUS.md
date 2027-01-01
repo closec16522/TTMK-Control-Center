@@ -1,14 +1,13 @@
-# TTMK Status (v2.5.4 • Rewards Edit, ERP 2-Way Sync, Bank e-KYC Camera & BP Confirm)
+# TTMK Status (v2.5.5 • Daily Alcohol & Truck Compliance Dashboard Cards)
 ## 1. งานที่ทำเสร็จ
-- **Reward Catalog & สต็อกของรางวัล:** แก้ไขสต็อกด่วนบนการ์ด (`-1` / กรอกเลขตรง / `+1` / `+5`), แก้แต้ม, เปลี่ยนรูป, เพิ่ม/ลบได้ทันที พร้อมแก้การส่ง `sess.token` และกันคิว `Bug_Logs` หาย
-- **เชื่อมโยง คนขับ ↔ รถ แบบ 2 ทางครบวงจร:** ซิงก์ข้อมูลแก้คนขับ/รถใน ERP ไปยังเมนู 2.4, 2.5, 8.4 และแอปมือถือทันที (รวมกรณีคนขับแก้ทะเบียนรถตัวเองในแอป ซิงก์กลับเข้าทะเบียนกองรถอัตโนมัติ)
-- **กล้องสแกนเต็มจอสไตล์แอปธนาคาร & ไม่สลับซ้าย-ขวา:** กล้องหน้า (`user`) พรีวิวกระจกเงาไม่หลอกตา กล้องหลัง (`environment`) ล็อกห้ามกลับด้าน 100%, Center-Crop `3:4` ให้ใบหน้าตรงกรอบเป๊ะไม่ขยับ พร้อมเส้นกรอบโครงศีรษะ+ไหล่ 4 มุม
-- **เพิ่มปุ่มยืนยันวัดความดัน & เลขไมล์เริ่มต้น `0`:** เพิ่มปุ่ม `ยืนยันค่าความดันโลหิต & ชีพจร` ก่อนบันทึกผล (ทั้งแอปมือถือและเว็บ) และตั้งค่าเลขไมล์เริ่มต้นเป็น `0` ทุกโมดูลเพื่อให้กรอกเลขจริงเอง
+- **Card ติดตามผู้ตรวจแอลกอฮอล์ & ตรวจสภาพรถรายวันบนหน้า Dashboard (`1. ภาพรวม Overview`):** แสดงยอดรวมทั้งหมด / ทำแล้ว / ยังไม่ทำ + เปอร์เซ็นต์ความคืบหน้าทั้งฝั่ง พขร. (แอลกอฮอล์) และฝั่งกองรถ 6 ล้อ (F-CAM-032_r3)
+- **รายชื่อผู้ที่ยังไม่ทำ / ทำแล้วแบบ Real-time:** กรองดูเฉพาะคน/รถที่ยังไม่ตรวจ หรือตรวจแล้ว ค้นหาชื่อ/ทะเบียน กดเบอร์โทรติดตามได้ทันที และเลือกดูย้อนหลังรายวัน (`วันนี้` / `วันก่อนหน้า-ถัดไป` / `วันที่มีข้อมูลล่าสุด`)
+- **รวมงานแก้ไขก่อนหน้าครบถ้วน:** แก้ Reward Catalog & สต็อกบนการ์ด, ซิงก์ คนขับ ↔ รถ 2 ทาง, กล้องสแกนเต็มจอสไตล์แอปธนาคาร (ไม่สลับซ้ายขวา & หน้าตรงกรอบ), ปุ่มยืนยันความดัน และเลขไมล์เริ่มต้น `0`
 ## 2. บั๊กที่ค้าง
-- ไม่มีบั๊กค้าง (`LIVE ERROR = 0`, ชุดทดสอบอัตโนมัติผ่านครบ 18/18 ข้อ, แก้ `.bottom-nav-bar` เป็น 3 คอลัมน์พอดีจอ)
+- ไม่มีบั๊กค้าง (`LIVE ERROR = 0`, ชุดทดสอบอัตโนมัติผ่านครบ 19/19 ข้อ)
 ## 3. ไฟล์/ฟังก์ชันที่แก้
-- `enterprise_fleet_ops.js`, `ttmk-telemetry-pr.js`: `setRewardStockDirect()`, `quickDeltaRewardStock()`, `getDriversDirectory()`, `flushErrors()`
-- `erp_driver_app_control.js`, `TTMK-Mobile/js/app-main.js`: `refreshEnterpriseViewsFromErp()`, `getMergedFleetPlatesForMobile()`, `saveDriverSelfEditedProfile()`
-- `TTMK-Mobile/index.html`, `css/app.css`, `js/config-and-db.js`, `js/modules-wizard.js`, `Alcohol/*`, `CheckTruck/index.html`, `maintenance/*`: `compressVideoFrameToJpeg()`, `confirmBpValues()`, `confirmBPReading()`, Odometer `0`
+- `index.html`: เพิ่ม `<div id="entDailyComplianceMount">` ใน `#tab-overview` และผูกอัปเดตอัตโนมัติใน `renderAllTables()`
+- `enterprise_fleet_ops.js`: `computeDailyComplianceSummary()`, `renderDailyComplianceDashboard()`, `setDailyComplianceDate()`, `setDailyAlcFilter()`, `setDailyTruckFilter()`
+- `tests/ttmk_enterprise_spec.test.js`: เพิ่ม `Test 7.4` ตรวจความถูกต้องของ Card ติดตามรายวัน
 ## 4. ขั้นตอนถัดไป
-1. Redeploy โค้ด `google_apps_script.gs` บน Apps Script Web App เพื่อให้ Cloud รองรับ `Bug_Logs`, `Reward_Catalog` และ `Point_Rules` เต็มรูปแบบ
+1. Redeploy โค้ด `google_apps_script.gs` บน Apps Script Web App เมื่อต้องการเปิดใช้ชีต `Bug_Logs`, `Reward_Catalog` และ `Point_Rules` บน Cloud เต็มรูปแบบ

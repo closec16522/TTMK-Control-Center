@@ -1279,6 +1279,9 @@
 
         </div>
 
+        <!-- Daily Alcohol & 6-Wheel Truck Inspection Compliance Cards -->
+        <div id="entDailyComplianceMount"></div>
+
         <!-- Middle Section: Trends Chart & Donut Chart (Template เดิม) -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           
@@ -6802,6 +6805,9 @@
       updateMaintenanceKpis();
       if (typeof updateOverviewKpisAndCharts === 'function') {
         updateOverviewKpisAndCharts();
+      }
+      if (window.TTMKEnterpriseOps && typeof window.TTMKEnterpriseOps.renderDailyComplianceDashboard === 'function') {
+        window.TTMKEnterpriseOps.renderDailyComplianceDashboard();
       }
       if (appState.leafletMap && typeof renderLiveFleetMap === 'function') {
         renderLiveFleetMap();
