@@ -1,13 +1,13 @@
-# TTMK Status (v2.5.5 • Daily Alcohol & Truck Compliance Dashboard Cards)
+# TTMK Status (v2.5.6 • Manual Bonus Driver/Vehicle Picker & Zero Bug_Logs Error)
 ## 1. งานที่ทำเสร็จ
-- **Card ติดตามผู้ตรวจแอลกอฮอล์ & ตรวจสภาพรถรายวันบนหน้า Dashboard (`1. ภาพรวม Overview`):** แสดงยอดรวมทั้งหมด / ทำแล้ว / ยังไม่ทำ + เปอร์เซ็นต์ความคืบหน้าทั้งฝั่ง พขร. (แอลกอฮอล์) และฝั่งกองรถ 6 ล้อ (F-CAM-032_r3)
-- **รายชื่อผู้ที่ยังไม่ทำ / ทำแล้วแบบ Real-time:** กรองดูเฉพาะคน/รถที่ยังไม่ตรวจ หรือตรวจแล้ว ค้นหาชื่อ/ทะเบียน กดเบอร์โทรติดตามได้ทันที และเลือกดูย้อนหลังรายวัน (`วันนี้` / `วันก่อนหน้า-ถัดไป` / `วันที่มีข้อมูลล่าสุด`)
-- **รวมงานแก้ไขก่อนหน้าครบถ้วน:** แก้ Reward Catalog & สต็อกบนการ์ด, ซิงก์ คนขับ ↔ รถ 2 ทาง, กล้องสแกนเต็มจอสไตล์แอปธนาคาร (ไม่สลับซ้ายขวา & หน้าตรงกรอบ), ปุ่มยืนยันความดัน และเลขไมล์เริ่มต้น `0`
+- **เลือกคนขับหรือรถจากระบบในหน้าโบนัสพิเศษ (`8.4`):** เพิ่มช่องค้นหาด่วน, Dropdown เลือกพนักงานขับรถ (`#manualPtsDriverSelect`) และ Dropdown เลือกรถ 6 ล้อจากระบบ (`#manualPtsVehicleSelect`) เชื่อมโยงผู้ขับประจำอัตโนมัติและบันทึกทะเบียนรถลง `Points_Ledger`
+- **ปิดต้นตอ `Bug_Logs` 180 รายการ (`[RESOURCE_LOAD_ERROR]`):** แปลงลิงก์รูปจุดพักรถใน `Route_Plans` (`/file/d/1YyUvG2M.../view`) ผ่าน `normalizeDriveImageUrl()` ทุกจุด + เพิ่มตัวดักแก้ `<img src=".../view">` อัตโนมัติใน `ttmk-telemetry-pr.js` และเคลียร์รายการเก่าเป็น `RESOLVED` (`LIVE ERROR = 0`)
+- **แก้ความสอดคล้องข้อมูลและ UI เพิ่มเติมจากการสแกนจริง:** แปลงทะเบียนพิมพ์ผิด `73÷1635` เป็น `73-1635`, ปรับ `DRV-001` และป้าย `v2.5.6` ใน `TTMK-Mobile` ให้ตรงศูนย์ควบคุม 100%, แก้ป๊อปอัป SweetAlert2 โปร่งแสง และแก้การ์ด PR Gate ข้อความล้นขอบ
 ## 2. บั๊กที่ค้าง
-- ไม่มีบั๊กค้าง (`LIVE ERROR = 0`, ชุดทดสอบอัตโนมัติผ่านครบ 19/19 ข้อ)
+- ไม่มีบั๊กค้าง (`LIVE ERROR = 0`, ชุดทดสอบอัตโนมัติผ่านครบ 20/20 ข้อ)
 ## 3. ไฟล์/ฟังก์ชันที่แก้
-- `index.html`: เพิ่ม `<div id="entDailyComplianceMount">` ใน `#tab-overview` และผูกอัปเดตอัตโนมัติใน `renderAllTables()`
-- `enterprise_fleet_ops.js`: `computeDailyComplianceSummary()`, `renderDailyComplianceDashboard()`, `setDailyComplianceDate()`, `setDailyAlcFilter()`, `setDailyTruckFilter()`
-- `tests/ttmk_enterprise_spec.test.js`: เพิ่ม `Test 7.4` ตรวจความถูกต้องของ Card ติดตามรายวัน
+- `enterprise_fleet_ops.js`: `onManualBonusDriverPick()`, `onManualBonusVehiclePick()`, `filterManualBonusTargets()`, `submitManualPointsUI()`
+- `index.html`, `ttmk-telemetry-pr.js`, `erp_driver_app_control.js`: `renderRoutePlan()`, `openRoutePhotoModal()`, `initGlobalErrorHooks()`, `normalizeDriverRecord()`
+- `TTMK-Mobile/index.html`, `css/app.css`, `js/config-and-db.js`, `TTMK-Mobile-Driver.apk`: `SEED_DRIVERS`, `.swal2-popup`, `APP_VERSION: 2.5.6`
 ## 4. ขั้นตอนถัดไป
 1. Redeploy โค้ด `google_apps_script.gs` บน Apps Script Web App เมื่อต้องการเปิดใช้ชีต `Bug_Logs`, `Reward_Catalog` และ `Point_Rules` บน Cloud เต็มรูปแบบ

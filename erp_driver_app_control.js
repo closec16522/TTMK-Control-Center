@@ -288,8 +288,8 @@
     const masterUrl = toDirectMasterFaceUrl(rawMasterSource);
     const hasFace = Boolean(d.hasMasterFace || (masterUrl && masterUrl.length > 5));
 
-    // Scrub accidentally entered 11-15 digit Thai Citizen IDs / phone numbers out of Vehicle_Plate (PDPA Data Hygiene)
-    const rawVehPlate = String(d.vehiclePlate || d.plate || '-').trim() || '-';
+    // Scrub accidentally entered 11-15 digit Thai Citizen IDs / phone numbers & normalize typos like "73÷1635" -> "73-1635"
+    const rawVehPlate = String(d.vehiclePlate || d.plate || '-').replace(/[÷/_]/g, '-').trim() || '-';
     const safeVehPlate = /^\d{11,15}$/.test(rawVehPlate.replace(/[\s-]/g, '')) ? '-' : rawVehPlate;
 
     return Object.assign({}, d, {

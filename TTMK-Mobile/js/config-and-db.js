@@ -6,7 +6,7 @@
  */
 
 const TTMK_CONFIG = {
-  APP_VERSION: '2.5.4',
+  APP_VERSION: '2.5.6',
   COMPANY_NAME: 'หจก. ทั่วไทยขนส่งมงคล',
   COMPANY_SUB: 'TTMK Logistics & TSM Safety Enterprise',
   SPREADSHEET_ID: '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y',
@@ -151,22 +151,10 @@ function normalizeDriverIdInput(raw) {
   return s;
 }
 
-// Seed Drivers (Aligned with Real Google Sheet Registered_Drivers)
+// Seed Drivers (Aligned 100% with Real Google Sheet Registered_Drivers & Control Center ERP)
 const SEED_DRIVERS = [
   {
     driverId: 'DRV-001',
-    driverName: 'ทวีศักดิ์ คำปก',
-    email: 'taweesak.kom@gmail.com',
-    phone: '0623285963',
-    pin: '5963',
-    vehiclePlate: '70-8899 กทม.',
-    fuelType: 'ICE',
-    department: 'ศูนย์ควบคุม & ขนส่งด่วนพิเศษ',
-    status: 'ACTIVE',
-    masterFaceUrl: createAvatarSvgDataUri('DRV-001', '#0f766e')
-  },
-  {
-    driverId: 'DRV-012',
     driverName: 'วิทวัส สอนพรม',
     email: 'nayboy666@gmail.com',
     phone: '0614632533',
@@ -175,7 +163,31 @@ const SEED_DRIVERS = [
     fuelType: 'EV',
     department: 'แผนกขนส่งรถไฟฟ้า EV',
     status: 'ACTIVE',
-    masterFaceUrl: createAvatarSvgDataUri('DRV-012', '#0369a1')
+    masterFaceUrl: createAvatarSvgDataUri('DRV-001', '#0369a1')
+  },
+  {
+    driverId: 'DRV-012',
+    driverName: 'นิชานันท์ เอื้อจิรพรชัย',
+    email: 'lotzahaha@gmail.com',
+    phone: '0949639161',
+    pin: '9161',
+    vehiclePlate: '8กส1201 กทม.',
+    fuelType: 'ICE',
+    department: 'แผนกขนส่งด่วนพิเศษ',
+    status: 'ACTIVE',
+    masterFaceUrl: createAvatarSvgDataUri('DRV-012', '#0f766e')
+  },
+  {
+    driverId: 'DRV-999',
+    driverName: 'ทวีศักดิ์ คำปก',
+    email: 'taweesak.kom@gmail.com',
+    phone: '0623285963',
+    pin: '5963',
+    vehiclePlate: '70-8899 กทม.',
+    fuelType: 'ICE',
+    department: 'ศูนย์ควบคุม & ขนส่งด่วนพิเศษ',
+    status: 'ACTIVE',
+    masterFaceUrl: createAvatarSvgDataUri('DRV-999', '#0f766e')
   },
   {
     driverId: 'DRV-003',

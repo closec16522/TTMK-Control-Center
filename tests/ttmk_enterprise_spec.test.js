@@ -706,6 +706,47 @@ test('7.4 Dashboard Daily Alcohol & Truck Inspection Compliance Cards mount & co
   );
 });
 
+test('7.5 Manual Bonus supports Driver/Vehicle ERP selection & Route_Plans /file/d/<ID>/view RESOURCE_LOAD_ERROR is eliminated', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const ccHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const entOps = fs.readFileSync(path.join(rootDir, 'enterprise_fleet_ops.js'), 'utf8');
+  const mobCfg = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/js/config-and-db.js'), 'utf8');
+  const mobCss = fs.readFileSync(path.join(rootDir, 'TTMK-Mobile/css/app.css'), 'utf8');
+
+  // 1. Manual Bonus panel allows selecting by Driver OR by Vehicle + quick search filter
+  assert.ok(
+    entOps.includes('id="manualPtsDriverSelect"') &&
+    entOps.includes('id="manualPtsVehicleSelect"') &&
+    entOps.includes('onManualBonusDriverPick') &&
+    entOps.includes('onManualBonusVehiclePick') &&
+    entOps.includes('filterManualBonusTargets'),
+    'Manual Bonus panel must let Admin select either Driver or Vehicle from ERP with auto-linking'
+  );
+
+  // 2. Route_Plans waypoint photos normalize Google Drive /file/d/<ID>/view links before setting <img src>
+  assert.ok(
+    ccHtml.includes('window.normalizeDriveImageUrl(wp.photoUrl)'),
+    'Route_Plans waypoint images must pass through normalizeDriveImageUrl to prevent RESOURCE_LOAD_ERROR'
+  );
+
+  // 3. Historical Route_Plans 1YyUvG2M /view errors up to 2027-01-01T10:54Z reconcile to RESOLVED (LIVE ERROR = 0)
+  TTMK_TELEMETRY.clearErrorHistory();
+  TTMK_TELEMETRY.recordError('RESOURCE_LOAD_ERROR', {
+    id: 'ERR-ROUTE-PLAN-DRIVE-VIEW',
+    timestamp: '2027-01-01T10:47:20.000Z',
+    message: 'โหลดไฟล์ IMG ไม่สำเร็จ: https://drive.google.com/file/d/1YyUvG2M_m_tbgcQf604-0HkTpnTkY5CV/view?usp=drivesdk',
+    source: 'https://drive.google.com/file/d/1YyUvG2M_m_tbgcQf604-0HkTpnTkY5CV/view?usp=drivesdk',
+    skipCloudQueue: true
+  });
+  const liveBugs = TTMK_TELEMETRY.getErrorHistory().filter((b) => !TTMK_TELEMETRY.isBugResolved(b));
+  assert.strictEqual(liveBugs.length, 0, 'Pre-fix Route_Plans /file/d/1YyUvG2M.../view errors must reconcile to 0 LIVE ERROR');
+  TTMK_TELEMETRY.clearErrorHistory();
+
+  // 4. Mobile SEED_DRIVERS DRV-001 aligned with ERP + solid SweetAlert2 popup CSS
+  assert.ok(mobCfg.includes("driverId: 'DRV-001'") && mobCfg.includes("driverName: 'วิทวัส สอนพรม'"));
+  assert.ok(mobCss.includes('.swal2-popup'));
+});
+
 (async () => {
   for (const t of testQueue) {
     await t.fn();

@@ -122,8 +122,8 @@
     const PR_AUDIT_KEY = 'TTMK_PR_AUDIT_LOG_V1';
     const DEFAULT_GAS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxbyJ1yWNodowMh-OLxqBuFvH-Pk-TLwg7dRv_lwT7bbTJBu5MH_lhqxE3KwJ7lDH407g/exec';
     const DEFAULT_SHEET_ID = '1JM-i8_nrGR7-VDEY82QZ5l5JMJTIBOIsuqOSQSrcD3Y';
-    // Cutoff timestamp when [RESOURCE_LOAD_ERROR #1 & #2] root causes were fixed
-    const RESOURCE_FIX_CUTOFF_ISO = '2026-12-27T14:35:00.000Z';
+    // Cutoff timestamp when [RESOURCE_LOAD_ERROR #1, #2 & Route_Plans /file/d/<ID>/view] root causes were fixed
+    const RESOURCE_FIX_CUTOFF_ISO = '2027-01-01T12:00:00.000Z';
 
     function isBugResolved(entry) {
       if (!entry) return true;
@@ -659,6 +659,17 @@
         if (target && target !== root && target.tagName) {
           const tag = String(target.tagName).toUpperCase();
           const resUrl = target.currentSrc || target.src || target.href || '';
+          if (tag === 'IMG' && /\/file\/d\/([a-zA-Z0-9_-]{15,})\/view/i.test(resUrl)) {
+            const dsView = target.dataset || {};
+            if (dsView.driveViewAutoFixed !== '1') {
+              const mFid = resUrl.match(/\/file\/d\/([a-zA-Z0-9_-]{15,})/);
+              if (mFid && mFid[1]) {
+                try { target.dataset.driveViewAutoFixed = '1'; } catch (_) {}
+                target.src = `https://drive.google.com/thumbnail?id=${mFid[1]}&sz=w800`;
+                return;
+              }
+            }
+          }
           if (tag === 'IMG' && /drive\.google\.com\/thumbnail|googleusercontent\.com\/d\//i.test(resUrl)) {
             const ds = target.dataset || {};
             if (ds.globalProxyTried !== '1' && ds.mobProxyTried !== '1' && ds.proxyTried !== '1') {

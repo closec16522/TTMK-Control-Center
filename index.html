@@ -11867,7 +11867,8 @@ function openRoutePhotoModal(photoUrl, title, lat, lng, road, rec, haz, type, ro
   const streetViewLink = document.getElementById('photoModalStreetViewLink');
   const mapIframe = document.getElementById('photoModalMapIframe');
 
-  if (imgEl) imgEl.src = photoUrl || 'assets/route_photos/scg_packaging_factory_hd.jpg';
+  const safeModalPhoto = (typeof window.normalizeDriveImageUrl === 'function' ? window.normalizeDriveImageUrl(photoUrl) : photoUrl) || 'assets/route_photos/scg_packaging_factory_hd.jpg';
+  if (imgEl) imgEl.src = safeModalPhoto;
   if (titleEl) titleEl.textContent = title || 'ภาพถ่ายสถานที่ Google Maps';
 
   if (badgeEl) {
@@ -12071,7 +12072,7 @@ async function uploadCurrentModalPlacePhoto(file) {
           if (res && res.status === 'success' && res.url) {
             console.log('Photo uploaded to Google Drive:', res);
             if (targetWp) {
-              targetWp.photoUrl = res.url;
+              targetWp.photoUrl = (typeof window.normalizeDriveImageUrl === 'function') ? window.normalizeDriveImageUrl(res.url) : res.url;
               localStorage.setItem('TTMK_ROUTE_PLANS', JSON.stringify(appState.routes));
               
               // ซิงค์ Route ฉบับอัปเดตรูปลงแผ่นงาน Route_Plans
@@ -12200,7 +12201,7 @@ function renderRoutePlan(routeId) {
         markerIcon = '<i class="fa-solid fa-gas-pump text-amber-500"></i>';
       }
 
-      const photoUrl = wp.photoUrl || 'assets/route_photos/scg_packaging_factory_hd.jpg';
+      const photoUrl = (wp.photoUrl && typeof window.normalizeDriveImageUrl === 'function' ? window.normalizeDriveImageUrl(wp.photoUrl) : wp.photoUrl) || 'assets/route_photos/scg_packaging_factory_hd.jpg';
       const mapLink = `https://www.google.com/maps/search/?api=1&query=${wp.lat},${wp.lng}`;
       const streetViewLink = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${wp.lat},${wp.lng}`;
 
@@ -12294,7 +12295,7 @@ function renderRoutePlan(routeId) {
       const mapLink = `https://www.google.com/maps/search/?api=1&query=${wp.lat},${wp.lng}`;
       const distanceDisplay = wp.distanceKm > 0 ? `${wp.distanceKm}` : '-';
       const isDistanceHigh = wp.distanceKm > 180;
-      const photoUrl = wp.photoUrl || 'assets/route_photos/scg_packaging_factory_hd.jpg';
+      const photoUrl = (wp.photoUrl && typeof window.normalizeDriveImageUrl === 'function' ? window.normalizeDriveImageUrl(wp.photoUrl) : wp.photoUrl) || 'assets/route_photos/scg_packaging_factory_hd.jpg';
 
       rowsHtml += `
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
@@ -12391,7 +12392,7 @@ function renderRoutePlan(routeId) {
         popupAnchor: [0, -14]
       });
 
-      const photoUrl = wp.photoUrl || 'assets/route_photos/scg_packaging_factory_hd.jpg';
+      const photoUrl = (wp.photoUrl && typeof window.normalizeDriveImageUrl === 'function' ? window.normalizeDriveImageUrl(wp.photoUrl) : wp.photoUrl) || 'assets/route_photos/scg_packaging_factory_hd.jpg';
 
       const popupContent = `
         <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; max-width: 250px; padding: 2px;">

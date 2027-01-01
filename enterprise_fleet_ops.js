@@ -55,6 +55,8 @@
     selectedTirePlate: '72-8297',
     selectedAuditPlate: '72-8297',
     selectedRewardDriverId: 'DRV-001',
+    selectedManualVehiclePlate: '',
+    manualBonusFilterQuery: '',
     tireDraftPhotos: {},   // { FL: dataUrl, ... }
     swapDraftPhotos: { oldPhoto: '', newPhoto: '' },
     auditDraftPhotos: {},  // { front: dataUrl, ... }
@@ -294,11 +296,12 @@
         const id = String(d.driverId || d.id || '').trim().toUpperCase();
         if (!id || deletedSet.has(id)) return;
         const ov = drvOverrides[id] || {};
-        const plate = vehByDrvId.get(id) || ov.vehiclePlate || d.vehiclePlate || d.plate || '-';
+        const rawPlate = vehByDrvId.get(id) || ov.vehiclePlate || d.vehiclePlate || d.plate || '-';
+        const cleanPlate = String(rawPlate || '-').replace(/[÷/_]/g, '-').trim();
         byId.set(id, {
           driverId: id,
           driverName: String(ov.driverName || d.driverName || d.name || id).trim(),
-          vehiclePlate: String(plate || '-').trim()
+          vehiclePlate: cleanPlate
         });
       });
     }
@@ -767,9 +770,9 @@
 
           <div class="space-y-2.5">
             ${prs.map((pr) => `
-              <div class="p-3.5 rounded-xl border ${pr.riskLevel === 'HIGH' && pr.status === 'PENDING_APPROVAL' ? 'border-rose-400 bg-rose-50/40 dark:bg-rose-950/20' : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60'} space-y-2">
+              <div class="p-3.5 rounded-xl border ${pr.riskLevel === 'HIGH' && pr.status === 'PENDING_APPROVAL' ? 'border-rose-400 bg-rose-50/40 dark:bg-rose-950/20' : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60'} space-y-2 overflow-hidden">
                 <div class="flex items-start justify-between gap-2 flex-wrap">
-                  <div class="space-y-1">
+                  <div class="space-y-1 min-w-0 flex-1">
                     <div class="flex items-center gap-2 flex-wrap">
                       <span class="font-mono text-xs font-extrabold text-blue-700 dark:text-sky-400">${esc(pr.prId)}</span>
                       ${riskBadge(pr.riskLevel)}
@@ -777,9 +780,9 @@
                       <span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] font-bold">${esc(pr.moduleName)}</span>
                       ${pr.commitTag || pr.versionTag ? `<span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono font-bold">Tag: ${esc(pr.commitTag || pr.versionTag)}</span>` : ''}
                     </div>
-                    <div class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">${esc(pr.title)}</div>
-                    <div class="text-xs text-slate-600 dark:text-slate-300">${esc(pr.summary)}</div>
-                    ${pr.diffHint ? `<pre class="text-[11px] font-mono p-2 rounded-lg bg-slate-900 text-emerald-300 overflow-x-auto">${esc(pr.diffHint)}</pre>` : ''}
+                    <div class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white break-words">${esc(pr.title)}</div>
+                    <div class="text-xs text-slate-600 dark:text-slate-300 break-words">${esc(pr.summary)}</div>
+                    ${pr.diffHint ? `<pre class="text-[11px] font-mono p-2 rounded-lg bg-slate-900 text-emerald-300 whitespace-pre-wrap break-words max-w-full overflow-x-auto">${esc(pr.diffHint)}</pre>` : ''}
                     <div class="text-[11px] text-slate-500 font-mono">
                       ผู้ขออนุมัติ: <b>${esc(pr.requestedBy)}</b> • สร้างเมื่อ: ${esc(pr.createdAt)}
                       ${pr.approvedBy ? ` • ตัดสินใจโดย: <b class="text-blue-600 dark:text-sky-400">${esc(pr.approvedBy)}</b> เมื่อ ${esc(pr.approvedAt)}` : ''}
@@ -2243,20 +2246,82 @@
             </div>
           </div>
 
-          <!-- Admin Manual Bonus / Point Adjustment -->
+          <!-- Admin Manual Bonus / Point Adjustment (Select by Driver OR by Vehicle from ERP) -->
+          ${(() => {
+            const fleetVehicles = getFleetVehicles();
+            const qBonus = String(EntState.manualBonusFilterQuery || '').trim().toLowerCase();
+            const filteredBonusDrivers = qBonus
+              ? drivers.filter((d) => `${d.driverId} ${d.driverName} ${d.vehiclePlate}`.toLowerCase().includes(qBonus) || d.driverId === selectedDrv.driverId)
+              : drivers;
+            const filteredBonusVehicles = qBonus
+              ? fleetVehicles.filter((v) => `${v.plate} ${v.label} ${v.driverName} ${v.driverId}`.toLowerCase().includes(qBonus))
+              : fleetVehicles;
+            const drvPlateKey = canonicalPlateKeyEnt(selectedDrv.vehiclePlate);
+            const activeManualPlate = EntState.selectedManualVehiclePlate !== ''
+              ? EntState.selectedManualVehiclePlate
+              : (selectedDrv.vehiclePlate && selectedDrv.vehiclePlate !== '-' ? selectedDrv.vehiclePlate : '');
+            const activePlateKey = canonicalPlateKeyEnt(activeManualPlate) || drvPlateKey;
+
+            return `
           <div class="xl:col-span-4 glass-panel p-4 space-y-3 flex flex-col justify-between">
-            <div class="space-y-3">
+            <div class="space-y-2.5">
               <div class="border-b border-slate-200 dark:border-slate-800 pb-2">
                 <h4 class="font-extrabold text-sm text-slate-900 dark:text-white">
                   ✨ มอบโบนัสพิเศษ / ปรับปรุงคะแนนรายบุคคล
                 </h4>
                 <p class="text-[11px] text-slate-500">
-                  บันทึกแบบ Append-Only ลง <code>Points_Ledger</code> ให้ <b>${esc(selectedDrv.driverName)} (${esc(selectedDrv.driverId)})</b>
+                  เลือกจาก <b>พนักงานขับรถ</b> หรือเลือกจาก <b>ทะเบียนรถในระบบ</b> (เชื่อมโยงกันอัตโนมัติ • Append-Only <code>Points_Ledger</code>)
                 </p>
               </div>
 
               <div class="space-y-2">
-                <div class="text-[11px] font-bold text-slate-600 dark:text-slate-300">ปุ่มลัดจำนวนคะแนน (+เพิ่มโบนัส / -หักปรับปรุง)</div>
+                <!-- Quick Search Filter -->
+                <div class="relative">
+                  <input type="text" id="manualPtsQuickFilter" value="${esc(EntState.manualBonusFilterQuery || '')}"
+                         placeholder="พิมพ์ค้นหาชื่อ พขร. / รหัส / ทะเบียนรถ..."
+                         oninput="window.TTMKEnterpriseOps.filterManualBonusTargets(this.value)"
+                         class="w-full pl-7 pr-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold">
+                  <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px] absolute left-2.5 top-2.5"></i>
+                </div>
+
+                <!-- 1. Select Driver from System -->
+                <div>
+                  <label class="block text-[11px] font-extrabold text-blue-700 dark:text-sky-400 mb-1">
+                    👤 1. เลือกพนักงานขับรถจากระบบ (${filteredBonusDrivers.length} คน) *
+                  </label>
+                  <select id="manualPtsDriverSelect"
+                          onchange="window.TTMKEnterpriseOps.onManualBonusDriverPick(this.value)"
+                          class="w-full px-2.5 py-2 rounded-xl border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-800 text-xs font-extrabold">
+                    ${filteredBonusDrivers.map((d) => `
+                      <option value="${esc(d.driverId)}" ${d.driverId === selectedDrv.driverId ? 'selected' : ''}>
+                        ${esc(d.driverId)} — ${esc(d.driverName)} (${esc(d.vehiclePlate || 'ยังไม่ผูกรถ')})
+                      </option>
+                    `).join('')}
+                  </select>
+                </div>
+
+                <!-- 2. Select Vehicle from System (Auto-links assigned Driver!) -->
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 mb-1">
+                    🚛 2. หรือเลือกรถบรรทุก 6 ล้อจากระบบ (${filteredBonusVehicles.length} คัน)
+                  </label>
+                  <select id="manualPtsVehicleSelect"
+                          onchange="window.TTMKEnterpriseOps.onManualBonusVehiclePick(this.value)"
+                          class="w-full px-2.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-xs font-extrabold">
+                    <option value="-" ${!activePlateKey ? 'selected' : ''}>-- ไม่ระบุทะเบียนรถ / ให้เฉพาะตัวบุคคล --</option>
+                    ${filteredBonusVehicles.map((v) => {
+                      const vk = canonicalPlateKeyEnt(v.plate);
+                      const isSel = activePlateKey && vk === activePlateKey;
+                      return `
+                        <option value="${esc(v.plate)}" ${isSel ? 'selected' : ''}>
+                          ${esc(v.label)}
+                        </option>
+                      `;
+                    }).join('')}
+                  </select>
+                </div>
+
+                <div class="text-[11px] font-bold text-slate-600 dark:text-slate-300 pt-0.5">ปุ่มลัดจำนวนคะแนน (+เพิ่มโบนัส / -หักปรับปรุง)</div>
                 <div class="flex gap-1.5 flex-wrap">
                   <button type="button" onclick="document.getElementById('manualPtsDelta').value='5'" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-extrabold">+5 แต้ม</button>
                   <button type="button" onclick="document.getElementById('manualPtsDelta').value='10'" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-extrabold">+10 แต้ม</button>
@@ -2280,9 +2345,11 @@
 
             <button type="button" onclick="window.TTMKEnterpriseOps.submitManualPointsUI()"
                     class="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-extrabold shadow">
-              <i class="fa-solid fa-award"></i> ยืนยันบันทึกคะแนนพิเศษให้ ${esc(selectedDrv.driverName)}
+              <i class="fa-solid fa-award"></i> ยืนยันบันทึกคะแนนให้ ${esc(selectedDrv.driverName)}${activeManualPlate && activeManualPlate !== '-' ? ` (${esc(activeManualPlate)})` : ''}
             </button>
           </div>
+            `;
+          })()}
         </div>
         ` : ''}
 
@@ -2914,7 +2981,69 @@
     // Driver Rewards Actions
     selectRewardDriver(driverId) {
       EntState.selectedRewardDriverId = driverId;
+      const drv = getDriversDirectory().find((d) => d.driverId === driverId);
+      EntState.selectedManualVehiclePlate = (drv && drv.vehiclePlate && drv.vehiclePlate !== '-') ? drv.vehiclePlate : '';
       renderDriverRewardsTab();
+    },
+
+    filterManualBonusTargets(q) {
+      const prevDelta = document.getElementById('manualPtsDelta')?.value || '5';
+      const prevReason = document.getElementById('manualPtsReason')?.value || '';
+      EntState.manualBonusFilterQuery = String(q || '');
+      renderDriverRewardsTab();
+      const inp = document.getElementById('manualPtsQuickFilter');
+      if (inp) {
+        inp.focus();
+        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+      }
+      const dEl = document.getElementById('manualPtsDelta');
+      if (dEl) dEl.value = prevDelta;
+      const rEl = document.getElementById('manualPtsReason');
+      if (rEl) rEl.value = prevReason;
+    },
+
+    onManualBonusDriverPick(driverId) {
+      const prevDelta = document.getElementById('manualPtsDelta')?.value || '5';
+      const prevReason = document.getElementById('manualPtsReason')?.value || '';
+      EntState.selectedRewardDriverId = driverId;
+      const drv = getDriversDirectory().find((d) => d.driverId === driverId);
+      EntState.selectedManualVehiclePlate = (drv && drv.vehiclePlate && drv.vehiclePlate !== '-') ? drv.vehiclePlate : '-';
+      renderDriverRewardsTab();
+      const dEl = document.getElementById('manualPtsDelta');
+      if (dEl) dEl.value = prevDelta;
+      const rEl = document.getElementById('manualPtsReason');
+      if (rEl) rEl.value = prevReason;
+    },
+
+    onManualBonusVehiclePick(plateVal) {
+      const prevDelta = document.getElementById('manualPtsDelta')?.value || '5';
+      const prevReason = document.getElementById('manualPtsReason')?.value || '';
+      EntState.selectedManualVehiclePlate = plateVal || '-';
+      if (plateVal && plateVal !== '-') {
+        const pKey = canonicalPlateKeyEnt(plateVal);
+        const vehicles = getFleetVehicles();
+        const veh = vehicles.find((v) => canonicalPlateKeyEnt(v.plate) === pKey);
+        const drivers = getDriversDirectory();
+        let matchedDrv = null;
+        if (veh && veh.driverId) {
+          matchedDrv = drivers.find((d) => String(d.driverId).toUpperCase() === String(veh.driverId).toUpperCase());
+        }
+        if (!matchedDrv && veh && veh.driverName && veh.driverName !== 'พนักงานขับรถ' && veh.driverName !== 'รอจัด พขร.') {
+          const vKey = cleanPersonKeyEnt(veh.driverName);
+          matchedDrv = drivers.find((d) => vKey && cleanPersonKeyEnt(d.driverName) === vKey);
+        }
+        if (!matchedDrv && pKey) {
+          matchedDrv = drivers.find((d) => canonicalPlateKeyEnt(d.vehiclePlate) === pKey);
+        }
+        if (matchedDrv) {
+          EntState.selectedRewardDriverId = matchedDrv.driverId;
+        }
+      }
+      renderDriverRewardsTab();
+      const dEl = document.getElementById('manualPtsDelta');
+      if (dEl) dEl.value = prevDelta;
+      const rEl = document.getElementById('manualPtsReason');
+      if (rEl) rEl.value = prevReason;
     },
 
     testAwardPoint(eventType) {
@@ -3424,13 +3553,13 @@
     },
 
     submitManualPointsUI() {
+      this.enableAdminForRewardEdit();
       const sess = window.TTMK_GUARD ? window.TTMK_GUARD.getActiveSession() : { role: 'ADMIN', displayName: 'Taweesak.kom' };
-      if (sess.role !== 'ADMIN' && sess.role !== 'SUPERVISOR') {
-        if (window.Swal) Swal.fire({ icon: 'error', title: 'สิทธิ์ไม่เพียงพอ', text: 'เฉพาะ SUPERVISOR หรือ ADMIN เท่านั้น' });
-        return;
-      }
       const drivers = getDriversDirectory();
-      const drv = drivers.find((d) => d.driverId === EntState.selectedRewardDriverId) || drivers[0];
+      const pickedDrvId = document.getElementById('manualPtsDriverSelect')?.value || EntState.selectedRewardDriverId;
+      const drv = drivers.find((d) => d.driverId === pickedDrvId) || drivers[0];
+      const pickedPlate = document.getElementById('manualPtsVehicleSelect')?.value || EntState.selectedManualVehiclePlate || drv.vehiclePlate || '-';
+      const finalPlate = (pickedPlate && pickedPlate !== '-') ? pickedPlate : (drv.vehiclePlate || '-');
       const delta = Number(document.getElementById('manualPtsDelta')?.value || 0);
       const reason = (document.getElementById('manualPtsReason')?.value || '').trim();
 
@@ -3438,7 +3567,7 @@
         const res = window.TTMK_POINTS_ENGINE.awardManualAdjustment({
           driverId: drv.driverId,
           driverName: drv.driverName,
-          vehiclePlate: drv.vehiclePlate,
+          vehiclePlate: finalPlate,
           pointsDelta: delta,
           reason,
           adminName: sess.displayName || 'Taweesak.kom'
@@ -3448,17 +3577,18 @@
           idempotencyKey: res.entry.idempotencyKey,
           driverId: drv.driverId,
           driverName: drv.driverName,
-          vehiclePlate: drv.vehiclePlate,
+          vehiclePlate: finalPlate,
           pointsDelta: res.entry.pointsDelta,
           reason
         });
+        EntState.selectedRewardDriverId = drv.driverId;
         renderDriverRewardsTab();
         if (window.Swal) {
           Swal.fire({
             icon: 'success',
             title: `${delta > 0 ? 'มอบโบนัสพิเศษ' : 'ปรับปรุงคะแนน'}สำเร็จ (${delta > 0 ? '+' + delta : delta} แต้ม)`,
-            text: `${drv.driverName} มียอดคะแนนสะสมคงเหลือ ${res.balance} แต้ม`,
-            timer: 2200,
+            text: `${drv.driverName} (${drv.driverId}${finalPlate && finalPlate !== '-' ? ' • รถ ' + finalPlate : ''}) มียอดคะแนนสะสมคงเหลือ ${res.balance} แต้ม`,
+            timer: 2300,
             showConfirmButton: false
           });
         }

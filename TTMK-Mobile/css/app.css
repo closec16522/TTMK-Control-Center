@@ -1124,3 +1124,28 @@ body[data-theme="night"] .bottom-nav-btn.active {
 .hidden {
   display: none !important;
 }
+
+/* Ensure SweetAlert2 Modals (incl. Bug Report Modal) Always Render Solid & High-Contrast Without Bleed-Through */
+.swal2-container {
+  background: rgba(2, 6, 23, 0.78) !important;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 99999 !important;
+}
+
+.swal2-popup {
+  background: var(--bg-surface, #ffffff) !important;
+  color: var(--text-primary, #0f172a) !important;
+  border: 2px solid var(--border-strong, #cbd5e1) !important;
+  border-radius: 1.1rem !important;
+  box-shadow: 0 22px 48px rgba(2, 6, 23, 0.55) !important;
+  opacity: 1 !important;
+}
+
+.swal2-popup input,
+.swal2-popup select,
+.swal2-popup textarea {
+  background: var(--bg-elevated, #f8fafc) !important;
+  color: var(--text-primary, #0f172a) !important;
+  border: 1.5px solid var(--border-strong, #cbd5e1) !important;
+}
